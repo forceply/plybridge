@@ -1,6 +1,20 @@
-# PlyBridge
+<h1 align="center">PlyBridge</h1>
 
-**Your chess data. Any format.** A local-first GPL desktop application and CLI for chess database conversion, inspection, verification and reproducible comparison.
+<p align="center">
+  <strong>Your chess data. Any format.</strong><br />
+  Local-first desktop application and CLI for database conversion, inspection, verification and reproducible comparison. Developer preview; not a stable release.
+</p>
+
+<p align="center">
+  <a href="https://github.com/forceply/plybridge/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-GPL-3.0--or--later-blue?style=flat-square" alt="GPL-3.0-or-later license"></a>
+  <img src="https://img.shields.io/badge/status-developer%20preview-orange?style=flat-square" alt="Developer preview">
+</p>
+
+<p align="center">
+  <a href="https://forceply.com/libraries">ForcePly libraries</a> · <a href="https://github.com/forceply/plybridge">Source repository</a>
+</p>
+
+---
 
 Status: M1 developer-preview foundation accepted at qualified production checkpoint 5e71a0b; M2 ChessBase read conversion is under development; direct native conversion and final driver qualification are not yet accepted. Real PGN/PlyByte conversion, inspection and logical verification are implemented in the shared native core and CLI; the GPUI desktop uses that core. See the [M1 product guide and qualification](docs/m1-product.md) for current evidence and limitations. Not a stable release.
 
@@ -17,12 +31,15 @@ Developed by ForcePly, also the creators of PlyByte and CBVault. GPL-3.0-or-late
 
 ## ForcePly ecosystem
 
-[ForcePly](https://github.com/forceply) develops interoperable chess infrastructure:
-[GigaChess Rust](https://github.com/itshak/gigachess-rs) and
-[TypeScript](https://github.com/itshak/gigachess) provide chess rules and compact board representations;
-[ChessDB](https://github.com/forceply/chessdb) defines shared database contracts;
-[CBVault](https://github.com/itshak/cbvault), [PlyByte](https://github.com/forceply/plybyte)
-and [ScidVault](https://github.com/forceply/scidvault) provide native database implementations
-at their respective published or development stages.
-[PlyBridge](https://github.com/itshak/plybridge) is a conversion application in development.
-Each project has independent release and qualification criteria.
+PlyBridge is a developer-preview application, not a published database library.
+
+- [ChessDB](https://github.com/forceply/chessdb) — Shared contracts for native chess-database interchange.
+- [GigaChess Rust](https://github.com/forceply/gigachess-rs) — Rules and compact chess position representation.
+- [CBVault](https://github.com/itshak/cbvault) — Read ChessBase databases, opening books and archives directly.
+- [ScidVault](https://github.com/forceply/scidvault) — Read SCID v3/v4/v5 and export fresh SI4 databases.
+- [PgnVault](https://github.com/forceply/pgnvault) — Parse, validate, stream and edit PGN; optional native ChessDB driver.
+- [PlyByte (experimental)](https://github.com/forceply/plybyte) — Transactional native storage engine under development.
+
+These links describe related libraries, not a promise that every driver is integrated in the current preview.
+
+[Explore ForcePly](https://forceply.com/libraries) · [Architecture and compatibility](https://forceply.com/developers#compatibility)
