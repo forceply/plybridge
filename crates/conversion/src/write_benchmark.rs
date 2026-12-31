@@ -224,6 +224,12 @@ pub fn benchmark_si4_write(
     }
     cancel.check()?;
     let source = source.canonicalize()?;
+    let source_metadata = source.symlink_metadata()?;
+    if !source_metadata.file_type().is_file() || source_metadata.len() > INPUT_LIMIT {
+        return Err(fail(
+            "SI4 benchmark requires a regular PGN file of at most 128 MiB",
+        ));
+    }
     if crate::detect(&source)? != Format::Pgn {
         return Err(fail("SI4 write benchmark requires strict PGN input"));
     }
