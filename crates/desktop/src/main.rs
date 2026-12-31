@@ -82,6 +82,7 @@ struct Workspace {
     receipt: Option<core::Receipt>,
     benchmark_report: Option<core::BenchmarkReport>,
     target: core::Format,
+    cbtool: Option<PathBuf>,
     status: String,
     policy: core::Policy,
     cancel: Option<core::Cancel>,
@@ -107,6 +108,7 @@ impl Workspace {
             receipt: None,
             benchmark_report: None,
             target: core::Format::Pgn,
+            cbtool: None,
             status: "Open a local chess database.".into(),
             policy: core::Policy::Strict,
             cancel: None,
@@ -151,6 +153,7 @@ impl Workspace {
         self.receipt = None;
         self.benchmark_report = None;
         self.policy = core::Policy::Strict;
+        self.cbtool = None;
         self.table.update(cx, |t, cx| {
             t.delegate_mut().0.clear();
             t.refresh(cx);
@@ -184,6 +187,13 @@ impl Workspace {
         let source = self.source.as_ref().ok_or_else(failure)?;
         let destination = self.destination.as_ref().ok_or_else(failure)?;
         let format = self.inspection.as_ref().ok_or_else(failure)?.driver.format;
+        if self.cbtool.is_some()
+            && !(matches!(format, core::Format::ChessBase | core::Format::ChessBase2)
+                && self.target == core::Format::Pgn
+                && self.policy == core::Policy::NativeProjection)
+        {
+            return Err(core::Failure {message: "CBTool requires ChessBase to PGN and explicit native projection consent; select native driver or authorize projection.".into(), cancelled:false});
+        }
         core::plan(source, format, destination, self.target, self.policy)
     }
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -199,7 +209,13 @@ impl Workspace {
             }
         };
         self.receipt = None;
-        self.status = "Starting conversion…".into();
+        let cbtool = self.cbtool.clone();
+        self.status = if cbtool.is_some() {
+            "Starting independent CBTool conversion…"
+        } else {
+            "Starting native conversion…"
+        }
+        .into();
         let cancel = core::Cancel::default();
         self.cancel = Some(cancel.clone());
         let mailbox = Arc::new(Mutex::new(Mailbox::default()));
@@ -208,9 +224,12 @@ impl Workspace {
             .name("plybridge-native".into())
             .stack_size(core::WORKER_STACK_BYTES)
             .spawn(move || {
-                let receipt = core::execute(plan, &cancel, |p| {
-                    worker.lock().expect("mailbox").progress = Some(p)
-                });
+                let progress = |p| worker.lock().expect("mailbox").progress = Some(p);
+                let receipt = if let Some(exe) = cbtool {
+                    core::execute_cbtool(plan, &exe, &cancel, progress)
+                } else {
+                    core::execute(plan, &cancel, progress)
+                };
                 worker.lock().expect("mailbox").finished =
                     Some(Finished::Conversion(Box::new(receipt)));
             });
@@ -419,6 +438,12 @@ impl Render for Workspace {
             }
         }
         if let Some(r) = &self.receipt {
+            if let Some(e) = &r.external_execution {
+                details = details.child(Label::new(format!(
+                    "Driver: {} · SHA-256 {}",
+                    e.driver, e.executable_sha256
+                )));
+            }
             for (index, message) in r
                 .errors
                 .iter()
@@ -634,10 +659,23 @@ impl Render for Workspace {
                 .child(if let Some(i)=&self.inspection {
                     let source_format=i.driver.format;
                     div().h_flex().gap_2().flex_wrap()
-                        .child(Button::new("output-pgn").label("PGN").disabled(busy||self.target==core::Format::Pgn||source_format==core::Format::Pgn).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::Pgn;this.destination=None;this.policy=core::Policy::Strict;cx.notify();})))
-                        .child(Button::new("output-pbyte").label("PlyByte").disabled(busy||self.target==core::Format::PlyByte||source_format==core::Format::PlyByte).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::PlyByte;this.destination=None;this.policy=core::Policy::Strict;cx.notify();})))
-                        .child(Button::new("output-scid4").label("SCID folder").disabled(busy||self.target==core::Format::Scid4||source_format==core::Format::Scid4||!core::Format::Scid4.writable()).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::Scid4;this.destination=None;this.policy=core::Policy::Strict;cx.notify();})))
+                        .child(Button::new("output-pgn").label("PGN").disabled(busy||self.target==core::Format::Pgn||source_format==core::Format::Pgn).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::Pgn;this.destination=None;this.policy=core::Policy::Strict;this.cbtool=None;cx.notify();})))
+                        .child(Button::new("output-pbyte").label("PlyByte").disabled(busy||self.target==core::Format::PlyByte||source_format==core::Format::PlyByte).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::PlyByte;this.destination=None;this.policy=core::Policy::Strict;this.cbtool=None;cx.notify();})))
+                        .child(Button::new("output-scid4").label("SCID folder").disabled(busy||self.target==core::Format::Scid4||source_format==core::Format::Scid4||!core::Format::Scid4.writable()).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::Scid4;this.destination=None;this.policy=core::Policy::Strict;this.cbtool=None;cx.notify();})))
                 } else {div()})
+                .child(if self.inspection.as_ref().is_some_and(|i| matches!(i.driver.format, core::Format::ChessBase | core::Format::ChessBase2)) && self.target == core::Format::Pgn {
+                    div().v_flex().gap_1()
+                        .child(Label::new(if self.cbtool.is_some() {"Driver: independent CBTool (verified PGN projection)"} else {"Driver: native CBVault"}))
+                        .child(div().h_flex().flex_wrap().gap_2()
+                            .child(Button::new("native-conversion-driver").label("Use native CBVault").disabled(busy || self.cbtool.is_none()).on_click(cx.listener(|this,_,_,cx| { this.cbtool = None; this.status = "Native CBVault selected.".into(); cx.notify(); })))
+                            .child(Button::new("cbtool-conversion-driver").label("Choose installed CBTool…").disabled(busy).on_click(cx.listener(|this,_,window,cx| {
+                                if let Some(path) = rfd::FileDialog::new().set_title("Select trusted installed CBTool").set_parent(window).pick_file() {
+                                    this.cbtool = Some(path);
+                                    this.status = "Independent CBTool selected. Authorize projection before starting.".into();
+                                    cx.notify();
+                                }
+                            }))))
+                } else { div() })
                 .child(Label::new(dest_label)).child(Label::new(destination_info))
                 .child(Label::new(match self.policy { core::Policy::Strict=>"Fidelity: Strict",core::Policy::DropEntityIds=>"Fidelity: Allow native entity ID loss",core::Policy::NativeProjection=>"Fidelity: Native playable projection; inactive slots and unsupported metadata may be omitted.",core::Policy::Scid4PortableProjection=>"Fidelity: SCID portable projection; native-only metadata/IDs and excluded slots are counted." }))
                 .child(div().h_flex().child(Button::new("policy").label(if self.policy == core::Policy::Strict { if self.target==core::Format::Scid4 {"Allow SCID portable projection"} else if native_source {"Authorize native projection"} else {"Authorize entity ID loss"} } else { "Restore strict policy" }).disabled(busy || !can_loss).on_click(cx.listener(|this, _, _, cx| {

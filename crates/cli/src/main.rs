@@ -85,6 +85,9 @@ enum Command {
         /// Explicitly authorize a fresh SCID4 folder's portable projection of native-only fields/IDs.
         #[arg(long, conflicts_with_all=["allow_entity_id_loss","allow_native_projection"])]
         allow_scid4_projection: bool,
+        /// Select an independently installed trusted CBTool executable (CBH/2CBH to PGN with native projection consent only).
+        #[arg(long, requires = "allow_native_projection")]
+        cbtool: Option<PathBuf>,
         /// Save a versioned receipt to a new file.
         #[arg(long)]
         receipt: Option<PathBuf>,
@@ -254,6 +257,7 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             allow_entity_id_loss,
             allow_native_projection,
             allow_scid4_projection,
+            cbtool,
             receipt,
         } => {
             let plan = core::plan(
@@ -268,12 +272,17 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                 ),
             )?;
             let mut last = None;
-            let result = core::execute(plan, cancel, |p: Progress| {
+            let progress = |p: Progress| {
                 if p.records.is_multiple_of(256) || last != Some(std::mem::discriminant(&p.phase)) {
                     eprintln!("{:?}: {} records", p.phase, p.records);
                 }
                 last = Some(std::mem::discriminant(&p.phase));
-            });
+            };
+            let result = if let Some(executable) = cbtool {
+                core::execute_cbtool(plan, &executable, cancel, progress)
+            } else {
+                core::execute(plan, cancel, progress)
+            };
             if args.json {
                 println!(
                     "{}",

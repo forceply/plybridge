@@ -273,6 +273,13 @@ pub enum Outcome {
     Cancelled,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalExecution {
+    pub driver: String,
+    pub executable_sha256: String,
+    pub configuration: String,
+    pub source_family_bytes: u64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Receipt {
     pub schema_version: u32,
     pub plan: Plan,
@@ -285,6 +292,8 @@ pub struct Receipt {
     pub warnings: Vec<String>,
     pub staging_residue: Option<PathBuf>,
     pub elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_execution: Option<ExternalExecution>,
 }
 
 /// Route a new output path. There is deliberately no content to detect yet.
@@ -821,7 +830,24 @@ pub fn verify(
     visit(destination, destination_format, cancel, |r| b.add(&r))?;
     Ok(comparison(a, b, policy, losses, coverage))
 }
-pub fn execute(plan: Plan, cancel: &Cancel, mut progress: impl FnMut(Progress)) -> Receipt {
+pub fn execute(plan: Plan, cancel: &Cancel, progress: impl FnMut(Progress)) -> Receipt {
+    execute_selected(plan, None, cancel, progress)
+}
+/// Explicitly select a trusted independently installed CBTool executable.
+pub fn execute_cbtool(
+    plan: Plan,
+    executable: &Path,
+    cancel: &Cancel,
+    progress: impl FnMut(Progress),
+) -> Receipt {
+    execute_selected(plan, Some(executable), cancel, progress)
+}
+fn execute_selected(
+    plan: Plan,
+    cbtool: Option<&Path>,
+    cancel: &Cancel,
+    mut progress: impl FnMut(Progress),
+) -> Receipt {
     let start = Instant::now();
     let mut receipt = Receipt {
         schema_version: 2,
@@ -835,9 +861,10 @@ pub fn execute(plan: Plan, cancel: &Cancel, mut progress: impl FnMut(Progress)) 
         warnings: vec![],
         staging_residue: None,
         elapsed_ms: 0,
+        external_execution: None,
     };
     receipt.warnings.extend(receipt.plan.warnings.clone());
-    let result = execute_inner(&mut receipt, cancel, &mut progress);
+    let result = execute_inner(&mut receipt, cbtool, cancel, &mut progress);
     match result {
         Ok(()) => receipt.outcome = Outcome::Completed,
         Err(e) => {
@@ -854,6 +881,7 @@ pub fn execute(plan: Plan, cancel: &Cancel, mut progress: impl FnMut(Progress)) 
 }
 fn execute_inner(
     receipt: &mut Receipt,
+    cbtool: Option<&Path>,
     cancel: &Cancel,
     progress: &mut impl FnMut(Progress),
 ) -> Result<()> {
@@ -866,6 +894,17 @@ fn execute_inner(
         p.destination_driver.format,
         p.policy,
     )?;
+    if cbtool.is_some()
+        && !(matches!(
+            p.source_driver.format,
+            Format::ChessBase | Format::ChessBase2
+        ) && p.destination_driver.format == Format::Pgn
+            && p.policy == Policy::NativeProjection)
+    {
+        return Err(fail(
+            "External CBTool conversion requires CBH/2CBH to PGN and explicit native projection consent",
+        ));
+    }
     let staging = tempfile::Builder::new()
         .prefix(".plybridge-stage-")
         .tempdir_in(
@@ -879,6 +918,24 @@ fn execute_inner(
         p.destination_driver.format.extension()
     ));
     let result = (|| -> Result<()> {
+        if let Some(exe) = cbtool {
+            reference_benchmark::stage_cbtool_conversion(
+                &p,
+                exe,
+                &owned_path,
+                &staged,
+                receipt,
+                cancel,
+                progress,
+            )?;
+            progress(Progress {
+                phase: Phase::Finalizing,
+                records: receipt.written_records,
+            });
+            cancel.check()?;
+            fs::hard_link(&staged, &p.destination)?;
+            return Ok(());
+        }
         if p.destination_driver.format == Format::Scid4 {
             progress(Progress {
                 phase: Phase::Writing,

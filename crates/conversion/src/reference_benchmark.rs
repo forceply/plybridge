@@ -271,6 +271,67 @@ fn run_external(
     Ok(())
 }
 
+/// Actual optional external conversion. The identical reference executable and
+/// bounded disposable family are used; the native reference verifies the
+/// original source, not merely the copy supplied to the child.
+pub(crate) fn stage_cbtool_conversion(
+    p: &crate::Plan,
+    executable: &Path,
+    staging: &Path,
+    output: &Path,
+    receipt: &mut crate::Receipt,
+    cancel: &Cancel,
+    progress: &mut impl FnMut(Progress),
+) -> Result<()> {
+    let backend = ReferenceBackend::OsChessCbTool;
+    let exe = executable.canonicalize()?;
+    if !exe.is_file() {
+        return Err(fail("Select a trusted installed CBTool executable"));
+    }
+    let executable_sha256 = sha_file(&exe, cancel)?;
+    let format = p.source_driver.format;
+    let (fixture, source_family_bytes) = copy_family(&p.source, format, staging, cancel)?;
+    receipt.external_execution = Some(crate::ExternalExecution {
+        driver: "oschess-cbtool".into(),
+        executable_sha256,
+        configuration: backend.configuration(),
+        source_family_bytes,
+    });
+    progress(Progress {
+        phase: Phase::Writing,
+        records: 0,
+    });
+    run_external(
+        backend,
+        &exe,
+        &fixture,
+        output,
+        staging,
+        Instant::now(),
+        cancel,
+    )?;
+    progress(Progress {
+        phase: Phase::Verifying,
+        records: 0,
+    });
+    let original = verify(&p.source, format, output, Format::Pgn, p.policy, cancel)?;
+    receipt.written_records = original.destination_records;
+    receipt.source_coverage = original.source_coverage.clone();
+    receipt.losses = original.permitted_losses.clone();
+    receipt.verification = Some(original.clone());
+    if !original.equal {
+        return Err(fail(
+            "External CBTool output differs from the exact admitted native projection; no output published",
+        ));
+    }
+    // The child may have updated its disposable copy. It cannot change the
+    // reference by doing so; compare original source against actual output.
+    receipt.warnings.push(
+        "Verified external PGN projection; not full native metadata/annotation equivalence.".into(),
+    );
+    Ok(())
+}
+
 struct BoundedOutput<W> {
     inner: W,
     bytes: u64,
