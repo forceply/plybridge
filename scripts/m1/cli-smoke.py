@@ -29,3 +29,38 @@ with tempfile.TemporaryDirectory() as temp:
         report[key]["plan"]["source"] = Path(report[key]["plan"]["source"]).name
         report[key]["plan"]["destination"] = Path(report[key]["plan"]["destination"]).name
     (out / "cli-roundtrip.json").write_text(json.dumps(report, indent=2) + "\n")
+
+# Real public synthetic native source routes, through the exact application CLI.
+native_root = Path("crates/conversion/tests/fixtures/native").resolve()
+with tempfile.TemporaryDirectory() as temp:
+    directory = Path(temp)
+    native_reports = []
+    for rel, count in (
+        ("classic/synthetic-classic.cbh", 1),
+        ("modern/synthetic-modern.2cbh", 1),
+        ("synthetic.cbv", 1),
+        ("scid5/geometry.si5", 112),
+    ):
+        source = native_root / rel
+        destination = directory / (source.stem + "-" + source.suffix[1:] + ".pbyte")
+        preview = run("inspect", source)
+        result = run("convert", source, destination, "--allow-native-projection")
+        verification = run("verify", source, destination, "--allow-native-projection")
+        comparison = run("benchmark", source, "--runs", 1)
+        assert result["outcome"] == "completed" and result["written_records"] == count
+        assert verification["equal"] and verification["source_records"] == count
+        assert comparison["reference_records"] == count
+        assert comparison["lanes"][0]["status"] in ("valid", "scoped")
+        assert comparison["lanes"][0]["trials"][0]["digest"] == comparison["reference_digest"]
+        result["plan"]["source"] = Path(result["plan"]["source"]).name
+        result["plan"]["destination"] = Path(result["plan"]["destination"]).name
+        native_reports.append({"fixture":rel, "preview":preview, "convert":result,
+                               "verify":verification, "benchmark":comparison})
+    # Strict native ChessBase input cannot silently drop source metadata.
+    denied = subprocess.run([str(binary), "--json", "convert",
+                             str(native_root / "classic/synthetic-classic.cbh"),
+                             str(directory / "must-not-exist.pbyte")],
+                            capture_output=True,text=True)
+    assert denied.returncode != 0 and not (directory / "must-not-exist.pbyte").exists()
+    native_reports.append({"strict_chessbase_projection_refused":True})
+    (out / "cli-native-formats.json").write_text(json.dumps(native_reports,indent=2)+"\n")
