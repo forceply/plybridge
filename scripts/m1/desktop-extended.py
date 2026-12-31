@@ -215,6 +215,11 @@ try:
         assert {p.name for p in si4.iterdir()} == {"database.si4", "database.sg4", "database.sn4"}
         checks["keyboard_scid4_folder"] = verify(si4_source, si4)
         screenshot("desktop-scid4.png")
+        press("Benchmark queries")
+        wait(lambda: has("Query benchmark complete: 6 of 6 workloads verified"), "Representative query benchmark failed", 45)
+        wait(lambda: has("Representative query benchmark"), "Query-only results panel missing")
+        checks["keyboard_query_benchmark"] = True
+        screenshot("desktop-query-benchmark.png")
         # Application theme only, no system preference changes.
         if has("Dark appearance"):
             press("Dark appearance")

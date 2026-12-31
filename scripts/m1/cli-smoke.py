@@ -85,3 +85,7 @@ with tempfile.TemporaryDirectory() as temp:
     result["plan"]["source"] = source.name
     result["plan"]["destination"] = dest.name
     (out / "cli-scid4-family.json").write_text(json.dumps({"conversion": result, "verify_folder": by_folder, "verify_index": by_index, "existing_refused": True}, indent=2) + "\n")
+    query = run("query-benchmark", dest / "database.si4", "--runs", 1)
+    assert len(query["cases"]) == 6
+    assert all(c["full_membership_verified"] for c in query["cases"]), query
+    (out / "cli-query-benchmark.json").write_text(json.dumps(query, indent=2) + "\n")

@@ -867,6 +867,7 @@ impl Render for Workspace {
             actions = actions.child(
                 Button::new("query-benchmark")
                     .label("Benchmark queries")
+                    .h(control_height)
                     .disabled(self.inspection.is_none())
                     .on_click(
                         cx.listener(|this, _, window, cx| this.start_query_benchmark(window, cx)),
