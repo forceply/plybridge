@@ -14,7 +14,7 @@ pub use benchmark::{
 };
 pub use brett_write::{
     BrettWritePlan, BrettWriteReceipt, BrettWriteVerification, execute_brett_write,
-    plan_brett_write, verify_brett_write,
+    export_brett_receipt, plan_brett_write, verify_brett_write,
 };
 pub use native_sources::SourceCoverage;
 use plybyte::{

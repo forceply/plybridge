@@ -133,6 +133,9 @@ enum Command {
         /// Trusted installed Brett format helper executable. Native defaults are unchanged.
         #[arg(long)]
         brett_writer: PathBuf,
+        /// Save a versioned writer receipt to a new file.
+        #[arg(long)]
+        receipt: Option<PathBuf>,
     },
     /// Independently verify a previously published strict Brett output folder.
     VerifyBrettWrite {
@@ -477,6 +480,7 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             destination,
             destination_format,
             brett_writer,
+            receipt,
         } => {
             let plan = core::plan_brett_write(
                 &source,
@@ -484,27 +488,27 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                 destination_format.into(),
                 &brett_writer,
             )?;
-            let receipt = core::execute_brett_write(plan, cancel, |p| {
+            let result = core::execute_brett_write(plan, cancel, |p| {
                 eprintln!("{:?}: {} records", p.phase, p.records);
             });
             if args.json {
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&receipt).expect("Brett writer receipt")
+                    serde_json::to_string_pretty(&result).expect("Brett writer receipt")
                 );
             } else {
                 println!(
                     "{:?}; exact portable verification: {}",
-                    receipt.outcome,
+                    result.outcome,
                     receipt
                         .verification
                         .as_ref()
                         .is_some_and(|v| v.logical.equal)
                 );
-                for message in receipt.errors.iter().chain(&receipt.warnings) {
+                for message in result.errors.iter().chain(&result.warnings) {
                     eprintln!("{message}");
                 }
-                if let Some(v) = &receipt.verification {
+                if let Some(v) = &result.verification {
                     println!(
                         "{} games, {} bytes; target normalization fields {}; target metadata coverage limitations {}",
                         v.logical.destination_records,
@@ -514,7 +518,10 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                     );
                 }
             }
-            Ok(match receipt.outcome {
+            if let Some(path) = receipt {
+                core::export_brett_receipt(&path, &result)?;
+            }
+            Ok(match result.outcome {
                 Outcome::Completed => 0,
                 Outcome::Failed => 1,
                 Outcome::Cancelled => 130,

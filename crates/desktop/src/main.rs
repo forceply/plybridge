@@ -84,6 +84,7 @@ impl TableDelegate for Games {
 enum Finished {
     Inspection(core::Result<core::Inspection>),
     Conversion(Box<core::Receipt>),
+    BrettWrite(Box<core::BrettWriteReceipt>),
     Benchmark(core::Result<core::BenchmarkReport>),
     QueryBenchmark(core::Result<core::QueryBenchmarkReport>),
 }
@@ -97,6 +98,7 @@ struct Workspace {
     destination: Option<PathBuf>,
     inspection: Option<core::Inspection>,
     receipt: Option<core::Receipt>,
+    brett_receipt: Option<core::BrettWriteReceipt>,
     benchmark_report: Option<core::BenchmarkReport>,
     query_benchmark_report: Option<core::QueryBenchmarkReport>,
     target: core::Format,
@@ -125,6 +127,7 @@ impl Workspace {
             destination: None,
             inspection: None,
             receipt: None,
+            brett_receipt: None,
             benchmark_report: None,
             query_benchmark_report: None,
             target: core::Format::Pgn,
@@ -172,6 +175,7 @@ impl Workspace {
         self.destination = None;
         self.inspection = None;
         self.receipt = None;
+        self.brett_receipt = None;
         self.benchmark_report = None;
         self.query_benchmark_report = None;
         self.policy = core::Policy::Strict;
@@ -232,6 +236,7 @@ impl Workspace {
             }
         };
         self.receipt = None;
+        self.brett_receipt = None;
         let cbtool = self.cbtool.clone();
         self.status = if cbtool.is_some() {
             "Starting independent CBTool conversion…"
@@ -259,6 +264,91 @@ impl Workspace {
         if let Err(e) = spawned {
             self.cancel = None;
             self.status = format!("Cannot start native worker: {e}");
+            cx.notify();
+            return;
+        }
+        self.poll(mailbox, window, cx);
+    }
+    fn start_brett_write(
+        &mut self,
+        format: core::Format,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy()
+            || !self
+                .inspection
+                .as_ref()
+                .is_some_and(|i| i.driver.format == core::Format::Pgn)
+        {
+            return;
+        }
+        let Some(source) = self.source.clone() else {
+            return;
+        };
+        // The explicit Brett writer action authorizes the separate helper, not
+        // a fallback. Prefer the installed adjacent helper when available.
+        let installed = std::env::current_exe().ok().and_then(|p| {
+            let name = if cfg!(windows) {
+                "brett-format-driver.exe"
+            } else {
+                "brett-format-driver"
+            };
+            let candidate = p.parent()?.join(name);
+            candidate.is_file().then_some(candidate)
+        });
+        let helper = installed.or_else(|| {
+            rfd::FileDialog::new()
+                .set_title("Select trusted Brett format helper")
+                .set_parent(window)
+                .pick_file()
+        });
+        let Some(helper) = helper else {
+            return;
+        };
+        let suffix = match format {
+            core::Format::ChessBase => "cbh-folder",
+            core::Format::ChessBase2 => "2cbh-folder",
+            core::Format::Scid4 => "scid4",
+            _ => return,
+        };
+        let Some(destination) = rfd::FileDialog::new()
+            .set_title("Choose new verified Brett output folder name")
+            .set_parent(window)
+            .set_file_name(format!("converted.{suffix}"))
+            .save_file()
+        else {
+            return;
+        };
+        let plan = match core::plan_brett_write(&source, &destination, format, &helper) {
+            Ok(plan) => plan,
+            Err(e) => {
+                self.status = e.to_string();
+                cx.notify();
+                return;
+            }
+        };
+        self.receipt = None;
+        self.brett_receipt = None;
+        self.benchmark_report = None;
+        self.query_benchmark_report = None;
+        self.status = "Starting explicit strict Brett writer…".into();
+        let cancel = core::Cancel::default();
+        self.cancel = Some(cancel.clone());
+        let mailbox = Arc::new(Mutex::new(Mailbox::default()));
+        let worker = mailbox.clone();
+        let spawned = std::thread::Builder::new()
+            .name("plybridge-brett-writer".into())
+            .stack_size(core::WORKER_STACK_BYTES)
+            .spawn(move || {
+                let r = core::execute_brett_write(plan, &cancel, |p| {
+                    worker.lock().expect("mailbox").progress = Some(p);
+                });
+                worker.lock().expect("mailbox").finished = Some(Finished::BrettWrite(Box::new(r)));
+            });
+        if let Err(e) = spawned {
+            self.cancel = None;
+            self.status = format!("Cannot start Brett writer: {e}");
             cx.notify();
             return;
         }
@@ -419,6 +509,22 @@ impl Workspace {
                                     receipt.losses.fields
                                 );
                                 this.receipt = Some(*receipt);
+                            }
+                            Finished::BrettWrite(receipt) => {
+                                this.status = format!(
+                                    "Brett writer {:?}; exact portable verification {}.",
+                                    receipt.outcome,
+                                    if receipt
+                                        .verification
+                                        .as_ref()
+                                        .is_some_and(|v| v.logical.equal)
+                                    {
+                                        "passed"
+                                    } else {
+                                        "not passed"
+                                    }
+                                );
+                                this.brett_receipt = Some(*receipt);
                             }
                             Finished::Benchmark(Ok(report)) => {
                                 this.status = format!(
@@ -707,6 +813,41 @@ impl Render for Workspace {
                 )));
             }
         }
+        if let Some(r) = &self.brett_receipt {
+            details = details.child(
+                Label::new(format!(
+                    "Brett writer {:?} · {:.3} s · {}",
+                    r.outcome,
+                    r.elapsed_ms as f64 / 1000.,
+                    r.plan.destination.display()
+                ))
+                .font_semibold(),
+            );
+            if let Some(v) = &r.verification {
+                details = details.child(Label::new(format!(
+                    "{} verified games · {} members · {} bytes · {} permitted source losses",
+                    v.logical.destination_records,
+                    v.family_members.len(),
+                    v.family_bytes,
+                    v.logical.permitted_losses.fields
+                )));
+                details = details.child(Label::new(format!("Target-native normalization: {} fields · limited metadata: {} records · relocated text: {} · omitted symbol roles: {}",
+                    v.target_normalizations.fields,v.target_coverage.metadata_incomplete_records,v.target_coverage.relocated_text,v.target_coverage.symbol_roles_omitted)));
+            }
+            for (i, message) in r.errors.iter().chain(&r.warnings).enumerate() {
+                details =
+                    details.child(Label::new(message.clone()).id(("brett-receipt-message", i)));
+            }
+            if let Some(residue) = &r.staging_residue {
+                details = details.child(Label::new(format!(
+                    "Staging residue: {}",
+                    residue.display()
+                )));
+            }
+            if let Some(hash) = &r.executable_sha256 {
+                technical = technical.child(Label::new(format!("Brett helper SHA-256 {hash}")));
+            }
+        }
         if let Some(r) = &self.benchmark_report {
             details = details.child(Label::new(r.operation.clone()).font_semibold());
             details = details.child(Label::new(format!(
@@ -974,6 +1115,54 @@ impl Render for Workspace {
                     })),
             );
         }
+        if !busy
+            && self
+                .inspection
+                .as_ref()
+                .is_some_and(|i| i.driver.format == core::Format::Pgn)
+        {
+            for (id, format, label) in [
+                (
+                    "brett-cbh",
+                    core::Format::ChessBase,
+                    "Brett: write fresh CBH…",
+                ),
+                (
+                    "brett-2cbh",
+                    core::Format::ChessBase2,
+                    "Brett: write 2CBH (no annotations)…",
+                ),
+                ("brett-si4", core::Format::Scid4, "Brett: write fresh SI4…"),
+            ] {
+                actions = actions.child(Button::new(id).label(label).h(control_height).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        this.start_brett_write(format, window, cx)
+                    }),
+                ));
+            }
+        }
+        if self.brett_receipt.is_some() && !busy {
+            actions = actions.child(
+                Button::new("brett-receipt")
+                    .label("Export Brett receipt")
+                    .h(control_height)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title("Export Brett writer receipt")
+                            .set_parent(window)
+                            .set_file_name("brett-write-receipt.json")
+                            .save_file()
+                            && let Some(receipt) = &this.brett_receipt
+                        {
+                            this.status = match core::export_brett_receipt(&path, receipt) {
+                                Ok(()) => "Brett receipt exported.".into(),
+                                Err(e) => format!("Receipt export failed: {e}"),
+                            };
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
         if self.receipt.is_some() && !busy {
             actions = actions.child(
                 Button::new("receipt")
@@ -1211,6 +1400,7 @@ impl Render for Workspace {
                 .child(LiveRegion::new("conversion-status", self.status.clone()).font_semibold()),
         );
         if self.receipt.is_some()
+            || self.brett_receipt.is_some()
             || self.benchmark_report.is_some()
             || self.query_benchmark_report.is_some()
         {
