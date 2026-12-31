@@ -1,0 +1,5 @@
+- [x] Extract necessary MIT driver and exact attribution/provenance; no application/GUI/AGPL code.
+- [x] Actual independent helper build and classic CBH, generation0x26 2CBH, annotated SI4 readback proof.
+- [x] Integrate optional verified export comparison CLI and desktop, explicit unsupported generation/annotation scope.
+- [ ] Exact combined native and helper test qualification, all platform ordinary public product checks.
+- [ ] Independently review real screenshots and owner candidate decision.

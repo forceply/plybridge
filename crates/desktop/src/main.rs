@@ -904,6 +904,48 @@ impl Render for Workspace {
                 );
             }
         }
+        if !busy
+            && self
+                .inspection
+                .as_ref()
+                .is_some_and(|i| core::ReferenceBackend::Brett.supports(i.driver.format))
+        {
+            actions = actions.child(
+                Button::new("compare-brett")
+                    .label("Compare Brett export…")
+                    .h(control_height)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        // A standalone helper distributed beside this binary is part
+                        // of the trusted installation; otherwise let the operator
+                        // explicitly choose its independent executable.
+                        let packaged = std::env::current_exe()
+                            .ok()
+                            .and_then(|p| {
+                                p.parent().map(|d| {
+                                    d.join(if cfg!(windows) {
+                                        "brett-format-driver.exe"
+                                    } else {
+                                        "brett-format-driver"
+                                    })
+                                })
+                            })
+                            .filter(|p| p.is_file());
+                        let path = packaged.or_else(|| {
+                            rfd::FileDialog::new()
+                                .set_title("Select trusted MIT Brett helper")
+                                .set_parent(window)
+                                .pick_file()
+                        });
+                        if let Some(path) = path {
+                            this.start_benchmark(
+                                Some((core::ReferenceBackend::Brett, path)),
+                                window,
+                                cx,
+                            );
+                        }
+                    })),
+            );
+        }
         if self.receipt.is_some() && !busy {
             actions = actions.child(
                 Button::new("receipt")

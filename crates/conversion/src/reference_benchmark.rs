@@ -23,6 +23,7 @@ pub enum ReferenceBackend {
     OfficialScid,
     PgnExtract,
     OsChessCbTool,
+    Brett,
 }
 impl ReferenceBackend {
     pub fn supports(self, format: Format) -> bool {
@@ -30,12 +31,21 @@ impl ReferenceBackend {
             Self::OfficialScid => matches!(format, Format::Scid3 | Format::Scid4),
             Self::PgnExtract => format == Format::Pgn,
             Self::OsChessCbTool => matches!(format, Format::ChessBase | Format::ChessBase2),
+            Self::Brett => matches!(
+                format,
+                Format::Pgn
+                    | Format::ChessBase
+                    | Format::ChessBase2
+                    | Format::Scid3
+                    | Format::Scid4
+            ),
         }
     }
     fn configuration(self) -> String {
         match self {
             Self::OfficialScid=>"Official scidpgn all-game default export; no forced thread or data settings".into(),
             Self::PgnExtract=>"PGN-extract --quiet (diagnostic suppression only); no repair or drop flags; strict literal comment fidelity".into(),
+            Self::Brett=> "Isolated MIT Brett 0.3.5 bc6a4104; export-pgn default indexed reader; CBH move table ancestry acknowledged; 2CBH generation 0x26 only and no annotations or .brettann sidecar".into(),
             Self::OsChessCbTool=>{
                 let threads=match std::env::var("CBTOOL_THREADS"){
                     Ok(v)=>v.parse::<usize>().ok().filter(|n|*n>0).map_or("caller setting not recognized".into(),|n|n.to_string()),
@@ -50,6 +60,7 @@ impl ReferenceBackend {
             Self::OfficialScid => "official Scid scidpgn",
             Self::PgnExtract => "PGN-extract",
             Self::OsChessCbTool => "oschess CBTool",
+            Self::Brett => "Brett independent format helper",
         }
     }
 }
@@ -224,6 +235,13 @@ fn run_external(
             cmd.arg("--quiet")
                 .arg(source)
                 .stdout(Stdio::from(File::create_new(target)?));
+        }
+        ReferenceBackend::Brett => {
+            cmd.arg("export-pgn")
+                .arg(source)
+                .arg(target)
+                .env("PLYBRIDGE_BRETT_CACHE", temp.join("brett-cache"))
+                .stdout(Stdio::null());
         }
         ReferenceBackend::OsChessCbTool => {
             cmd.arg("pgn")
@@ -424,6 +442,36 @@ pub fn benchmark_export(
         logical.add(&r)
     })?;
     let (records, digest) = logical.finish();
+    let unavailable = if backend == ReferenceBackend::Brett && format == Format::ChessBase2 {
+        // Exact upstream TwoCbhFile::open contract, on already independently
+        // validated source family. Do not label a known unsupported revision
+        // as a failed correctness result or rank it.
+        let mut header = [0u8; 12];
+        File::open(&fixture)?.read_exact(&mut header)?;
+        if header[8] != 0x26 {
+            Some(format!(
+                "Brett supports 2CBH generation 0x26 only; source generation 0x{:02x}",
+                header[8]
+            ))
+        } else if source.with_extension("brettann").symlink_metadata().is_ok() {
+            Some(
+                "Nonstandard Brett annotation sidecar excluded from the portable native comparison"
+                    .into(),
+            )
+        } else if coverage.annotation_items != 0
+            || coverage.omitted_annotation_items != 0
+            || coverage.unresolved_attachments != 0
+        {
+            Some(
+                "Brett does not decode standard 2CBA annotation items; source has annotations"
+                    .into(),
+            )
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let mut lanes = vec![
         BenchmarkLane {
             driver: format!("{} → PgnVault PGN", format.driver().id),
@@ -435,8 +483,12 @@ pub fn benchmark_export(
         },
         BenchmarkLane {
             driver: format!("{} (caller-selected)", backend.label()),
-            status: BenchmarkStatus::Valid,
-            reason: None,
+            status: if unavailable.is_some() {
+                BenchmarkStatus::Unavailable
+            } else {
+                BenchmarkStatus::Valid
+            },
+            reason: unavailable,
             trials: vec![],
             median_seconds: None,
             records_per_second: None,
@@ -445,7 +497,7 @@ pub fn benchmark_export(
     for n in 0..=runs {
         for j in 0..2 {
             let i = if n % 2 == 0 { j } else { 1 - j };
-            if lanes[i].status == BenchmarkStatus::Invalid {
+            if lanes[i].status != BenchmarkStatus::Valid {
                 continue;
             }
             cancel.check()?;

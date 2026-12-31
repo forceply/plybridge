@@ -1,9 +1,9 @@
 name: M1 native product
 on:
   push:
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/m1/cli-smoke.py', 'scripts/m1/desktop-smoke.py', '.github/workflows/m1-product.yml']
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/m1/cli-smoke.py', 'scripts/m1/desktop-smoke.py', 'drivers/brett/**', 'scripts/m1/brett-notices.py', '.github/workflows/m1-product.yml']
   pull_request:
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/m1/cli-smoke.py', 'scripts/m1/desktop-smoke.py', '.github/workflows/m1-product.yml']
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/m1/cli-smoke.py', 'scripts/m1/desktop-smoke.py', 'drivers/brett/**', 'scripts/m1/brett-notices.py', '.github/workflows/m1-product.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -49,7 +49,17 @@ jobs:
           cargo +1.100.1 tree --locked -p plybridge-conversion > results/m1/native-dependencies.txt
       - run: cargo +1.100.1 fmt --all --check
       - run: cargo +1.100.1 clippy --locked -p plybridge-conversion -p plybridge-cli --all-targets -- -D warnings
-      - run: cargo +1.100.1 test --locked -p plybridge-conversion -p plybridge-cli
+      - name: Build isolated MIT Brett reference driver
+        run: cargo +1.100.1 build --locked --release --manifest-path drivers/brett/Cargo.toml
+      - name: Verify standalone driver license inventory
+        run: python scripts/m1/brett-notices.py drivers/brett results/m1/brett-notices
+      - name: Actual native and isolated Brett qualification
+        shell: bash
+        run: |
+          helper="$PWD/drivers/brett/target/release/brett-format-driver"
+          if [ "${{ runner.os }}" = Windows ]; then helper="$helper.exe"; fi
+          export PLYBRIDGE_TEST_BRETT="$helper"
+          cargo +1.100.1 test --locked -p plybridge-conversion -p plybridge-cli
       - run: cargo +1.100.1 build --locked -p plybridge-cli
       - name: Real CLI round trip
         shell: bash
@@ -71,10 +81,12 @@ jobs:
         shell: bash
         run: |
           mkdir -p results/m1-mac-test
-          cp target/debug/plybridge target/debug/plybridge-desktop crates/conversion/tests/fixtures/annotated.pgn results/m1-mac-test/
+          cp target/debug/plybridge target/debug/plybridge-desktop drivers/brett/target/release/brett-format-driver crates/conversion/tests/fixtures/annotated.pgn results/m1-mac-test/
           cp results/m1/{commit.txt,compiler.txt,lock-git-blob.txt} results/m1-mac-test/
+          cp -r results/m1/brett-notices results/m1-mac-test/
           cd results/m1-mac-test
-          shasum -a 256 plybridge plybridge-desktop annotated.pgn > SHA256SUMS
+          shasum -a 256 plybridge plybridge-desktop brett-format-driver annotated.pgn > SHA256SUMS
+          find brett-notices -type f -exec shasum -a 256 {} + >> SHA256SUMS
           tar -czf ../m1-mac-test.tar.gz .
       - name: Upload Mac test executable archive (not a release)
         if: runner.os == 'macOS'

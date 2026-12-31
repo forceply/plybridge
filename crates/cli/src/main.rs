@@ -51,14 +51,17 @@ enum Command {
         #[arg(long, default_value_t=3, value_parser=clap::value_parser!(u32).range(1..=9))]
         runs: u32,
         /// Trusted version-pinned scidpgn path: switch to independently verified SI3/SI4 PGN export comparison.
-        #[arg(long, conflicts_with_all=["pgn_reference","cbtool_reference"])]
+        #[arg(long, conflicts_with_all=["pgn_reference","cbtool_reference","brett_reference"])]
         scid_reference: Option<PathBuf>,
         /// Trusted installed PGN-extract executable: strict PGN re-export comparison.
-        #[arg(long, conflicts_with_all=["scid_reference","cbtool_reference"])]
+        #[arg(long, conflicts_with_all=["scid_reference","cbtool_reference","brett_reference"])]
         pgn_reference: Option<PathBuf>,
         /// Trusted installed oschess CBTool executable: CBH/2CBH projected PGN export comparison.
-        #[arg(long, conflicts_with_all=["scid_reference","pgn_reference"])]
+        #[arg(long, conflicts_with_all=["scid_reference","pgn_reference","brett_reference"])]
         cbtool_reference: Option<PathBuf>,
+        /// Trusted isolated MIT Brett format helper: verified export comparison.
+        #[arg(long, conflicts_with_all=["scid_reference","pgn_reference","cbtool_reference"])]
+        brett_reference: Option<PathBuf>,
     },
     /// Benchmark verified player, year, material, position and opening queries.
     QueryBenchmark {
@@ -172,6 +175,7 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             scid_reference,
             pgn_reference,
             cbtool_reference,
+            brett_reference,
         } => {
             let selected = format(&source, source_format)?;
             let progress = |p: core::Progress| {
@@ -182,7 +186,8 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             let reference = scid_reference
                 .map(|p| (core::ReferenceBackend::OfficialScid, p))
                 .or_else(|| pgn_reference.map(|p| (core::ReferenceBackend::PgnExtract, p)))
-                .or_else(|| cbtool_reference.map(|p| (core::ReferenceBackend::OsChessCbTool, p)));
+                .or_else(|| cbtool_reference.map(|p| (core::ReferenceBackend::OsChessCbTool, p)))
+                .or_else(|| brett_reference.map(|p| (core::ReferenceBackend::Brett, p)));
             let report = if let Some((backend, exe)) = reference {
                 core::benchmark_export(
                     &source,
