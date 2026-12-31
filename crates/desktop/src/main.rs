@@ -1139,7 +1139,10 @@ impl Render for Workspace {
                 .child(actions)
                 .child(LiveRegion::new("conversion-status", self.status.clone()).font_semibold()),
         );
-        if self.receipt.is_some() || self.benchmark_report.is_some() {
+        if self.receipt.is_some()
+            || self.benchmark_report.is_some()
+            || self.query_benchmark_report.is_some()
+        {
             content = content.child(
                 card()
                     .child(
