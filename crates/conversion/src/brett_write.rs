@@ -200,9 +200,18 @@ fn strict_source(path: &Path, cancel: &Cancel) -> Result<(Logical, SourceCoverag
     }
     let mut digest = Logical::new();
     let mut coverage = SourceCoverage::default();
-    visit_accounted(path, Format::Pgn, cancel, &mut coverage, |mut r| {
-        let mut losses = Losses::default();
-        si4_output::prepare_source(&mut r, Policy::Strict, &mut losses, digest.count + 1)?;
+    visit_accounted(path, Format::Pgn, cancel, &mut coverage, |r| {
+        let authored = crate::RecordAttributes::authored(&r.game)?;
+        let h = &r.game.header;
+        if r.attributes != authored
+            || [&h.white, &h.black, &h.event, &h.site]
+                .iter()
+                .any(|e| e.id.is_some())
+        {
+            return Err(NativeError::Unsupported(
+                "Brett strict writer requires ordinary authored portable facts without local entity IDs",
+            ));
+        }
         digest.add(&r)
     })?;
     validate_coverage(&coverage, Policy::Strict)?;
