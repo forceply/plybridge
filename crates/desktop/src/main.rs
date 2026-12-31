@@ -433,9 +433,14 @@ impl Render for Workspace {
         if let Some(r) = &self.benchmark_report {
             details = details.child(Label::new(r.operation.clone()).font_semibold());
             details = details.child(Label::new(format!(
-                "{} records · {:.2} MiB input",
+                "{} records · {:.2} MiB {}",
                 r.reference_records,
-                r.selected_file_bytes as f64 / 1048576.
+                r.selected_file_bytes as f64 / 1048576.,
+                if r.reference_executable_sha256.is_some() {
+                    "source family"
+                } else {
+                    "selected file"
+                }
             )));
             if let Some(rss) = r.peak_process_rss_kib {
                 details = details.child(Label::new(format!(

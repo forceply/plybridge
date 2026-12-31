@@ -240,7 +240,12 @@ pub fn benchmark_read(
             .map(|t| t.elapsed_seconds)
             .collect::<Vec<_>>();
         times.sort_by(f64::total_cmp);
-        let med = times[times.len() / 2];
+        let mid = times.len() / 2;
+        let med = if times.len().is_multiple_of(2) {
+            (times[mid - 1] + times[mid]) / 2.
+        } else {
+            times[mid]
+        };
         lane.median_seconds = Some(med);
         lane.records_per_second = Some(reference.records as f64 / med.max(f64::EPSILON));
     }
@@ -454,7 +459,7 @@ pub fn benchmark_scid_export(
                                 "Reference export exceeded 10-minute or 2-GiB output trial bound",
                             ));
                         }
-                        std::thread::sleep(Duration::from_millis(10));
+                        std::thread::sleep(Duration::from_millis(1));
                     }
                     std::fs::OpenOptions::new()
                         .write(true)
@@ -527,9 +532,14 @@ pub fn benchmark_scid_export(
             .map(|t| t.elapsed_seconds)
             .collect::<Vec<_>>();
         values.sort_by(f64::total_cmp);
-        let med = values[values.len() / 2];
+        let mid = values.len() / 2;
+        let med = if values.len().is_multiple_of(2) {
+            (values[mid - 1] + values[mid]) / 2.
+        } else {
+            values[mid]
+        };
         lane.median_seconds = Some(med);
         lane.records_per_second = Some(records as f64 / med.max(f64::EPSILON));
     }
-    Ok(BenchmarkReport{schema_version:1,format,operation:"SCID → verified PGN export (timed export only; validation outside both lanes)".into(),selected_file_bytes:bytes,source_scope:"Complete disposable SI3/SI4 source family copy, <=1 GiB; no original source changes. Explicit PGN projection verified record-by-record digest.".into(),warmups:1,order:"One warmup each, alternating forward/reverse, warm filesystem cache, no cold-cache claim; subprocess startup included".into(),peak_process_rss_kib:process_peak(),memory_scope:"Parent high-water RSS on Linux only; external child RSS unavailable, not a memory ranking".into(),digest_schema:"plybridge-logical-v2-sha256".into(),reference_executable_sha256:Some(executable_sha),reference_digest:digest,reference_records:records,lanes})
+    Ok(BenchmarkReport{schema_version:1,format,operation:"SCID → verified PGN export (timed export only; validation outside both lanes)".into(),selected_file_bytes:bytes,source_scope:"Complete disposable SI3/SI4 source family copy, <=1 GiB; no original source changes. Explicit PGN projection verified record-by-record digest.".into(),warmups:1,order:"One warmup each, alternating forward/reverse, warm filesystem cache, no cold-cache claim; subprocess startup and cancellation polling included (1 ms interval; scheduler jitter possible)".into(),peak_process_rss_kib:process_peak(),memory_scope:"Parent high-water RSS on Linux only; external child RSS unavailable, not a memory ranking".into(),digest_schema:"plybridge-logical-v2-sha256".into(),reference_executable_sha256:Some(executable_sha),reference_digest:digest,reference_records:records,lanes})
 }
