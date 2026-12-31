@@ -4,7 +4,7 @@
 - [x] Describe driver availability, version and destination support.
 
 ## 2. Comparison workflows
-- [x] Implement shared read and optional official Scid export benchmarks with digest/count validation and bounded source copy.
+- [x] Implement shared read and optional official Scid, PGN-extract and CBTool export benchmarks with digest/count validation and bounded source copy.
 - [x] Expose CLI and GPUI comparison actions and reasons for non-admitted lanes.
 - [ ] Qualify full desktop workflow, physical assistive technology and all target platforms.
 - [ ] Qualify 10M-game corpora and isolated per-driver memory measurements.

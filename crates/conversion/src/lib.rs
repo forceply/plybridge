@@ -3,9 +3,9 @@
 pub use plybyte::Cancel;
 mod benchmark;
 mod native_sources;
+mod reference_benchmark;
 pub use benchmark::{
-    BenchmarkReport, BenchmarkStatus, DriverAdmission, benchmark_read, benchmark_scid_export,
-    driver_registry,
+    BenchmarkReport, BenchmarkStatus, DriverAdmission, benchmark_read, driver_registry,
 };
 pub use native_sources::SourceCoverage;
 use plybyte::{
@@ -13,6 +13,7 @@ use plybyte::{
     Result as NativeResult, pgn,
     records::{PlayableRecord, RecordAttributes},
 };
+pub use reference_benchmark::{ReferenceBackend, benchmark_export, benchmark_scid_export};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -226,7 +227,7 @@ pub struct Progress {
     pub phase: Phase,
     pub records: u64,
 }
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Losses {
     pub records: u64,
     pub fields: u64,
@@ -598,11 +599,10 @@ impl Logical {
                     p.schema(),
                     "si3-index" | "si4-index" | "si5-index" | "text-encoding"
                 )
+                && let Some(mut o) = p.view().origin
             {
-                if let Some(mut o) = p.view().origin {
-                    o.source = [0; 16];
-                    *p = p.clone().with_origin(o);
-                }
+                o.source = [0; 16];
+                *p = p.clone().with_origin(o);
             }
         }
         let is_scid = |p: &chessdb::metadata::SourceProvenance| {

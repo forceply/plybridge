@@ -51,8 +51,14 @@ enum Command {
         #[arg(long, default_value_t=3, value_parser=clap::value_parser!(u32).range(1..=9))]
         runs: u32,
         /// Trusted version-pinned scidpgn path: switch to independently verified SI3/SI4 PGN export comparison.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all=["pgn_reference","cbtool_reference"])]
         scid_reference: Option<PathBuf>,
+        /// Trusted installed PGN-extract executable: strict PGN re-export comparison.
+        #[arg(long, conflicts_with_all=["scid_reference","cbtool_reference"])]
+        pgn_reference: Option<PathBuf>,
+        /// Trusted installed oschess CBTool executable: CBH/2CBH projected PGN export comparison.
+        #[arg(long, conflicts_with_all=["scid_reference","pgn_reference"])]
+        cbtool_reference: Option<PathBuf>,
     },
     /// Inspect a source with a bounded preview.
     Inspect {
@@ -132,6 +138,8 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             source_format,
             runs,
             scid_reference,
+            pgn_reference,
+            cbtool_reference,
         } => {
             let selected = format(&source, source_format)?;
             let progress = |p: core::Progress| {
@@ -139,10 +147,15 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                     eprintln!("{:?}: {} records", p.phase, p.records);
                 }
             };
-            let report = if let Some(exe) = scid_reference {
-                core::benchmark_scid_export(
+            let reference = scid_reference
+                .map(|p| (core::ReferenceBackend::OfficialScid, p))
+                .or_else(|| pgn_reference.map(|p| (core::ReferenceBackend::PgnExtract, p)))
+                .or_else(|| cbtool_reference.map(|p| (core::ReferenceBackend::OsChessCbTool, p)));
+            let report = if let Some((backend, exe)) = reference {
+                core::benchmark_export(
                     &source,
                     selected,
+                    backend,
                     &exe,
                     runs as usize,
                     cancel,

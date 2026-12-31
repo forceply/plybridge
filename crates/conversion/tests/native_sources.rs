@@ -123,18 +123,28 @@ fn optional_official_scid_reference() {
     let family = target.path().join("family");
     write_si4(&family, 1000);
     let source = family.join("database.si4");
+    let before = ["si4", "sg4", "sn4"].map(|ext| fs::read(source.with_extension(ext)).unwrap());
     let c = Cancel::default();
     let report =
         benchmark_scid_export(&source, Format::Scid4, Path::new(&exe), 3, &c, |_| {}).unwrap();
     eprintln!("{}", serde_json::to_string_pretty(&report).unwrap());
     assert_eq!(report.reference_records, 1000);
-    assert_ne!(report.lanes[0].status, BenchmarkStatus::Invalid);
-    assert_eq!(report.lanes.len(), 2);
-    if report.lanes[1].status == BenchmarkStatus::Invalid {
-        assert!(report.lanes[1].median_seconds.is_none());
-    } else {
-        assert_eq!(report.lanes[1].trials.len(), 3);
+    assert!(report.permitted_projection_losses.as_ref().unwrap().fields > 0);
+    for lane in &report.lanes {
+        assert_eq!(lane.status, BenchmarkStatus::Scoped, "{lane:?}");
+        assert_eq!(lane.trials.len(), 3);
+        assert!(
+            lane.trials
+                .iter()
+                .all(|t| t.digest == report.reference_digest
+                    && t.records == 1000
+                    && t.output_bytes.is_some())
+        );
     }
+    assert_eq!(
+        before,
+        ["si4", "sg4", "sn4"].map(|ext| fs::read(source.with_extension(ext)).unwrap())
+    );
 }
 #[test]
 fn bounded_archive_and_corrupt_source() {
@@ -172,9 +182,110 @@ fn wrong_reference_output_is_not_ranked() {
     fs::set_permissions(&wrong, fs::Permissions::from_mode(0o700)).unwrap();
     let c = Cancel::default();
     let report = benchmark_scid_export(&source, Format::Scid4, &wrong, 1, &c, |_| {}).unwrap();
-    assert_eq!(report.lanes[0].status, BenchmarkStatus::Valid);
+    assert_eq!(report.lanes[0].status, BenchmarkStatus::Scoped);
     assert_eq!(report.lanes[1].status, BenchmarkStatus::Invalid);
     assert!(report.lanes[1].reason.is_some());
     assert!(report.lanes[1].median_seconds.is_none());
     assert!(report.lanes[1].records_per_second.is_none());
+}
+
+#[test]
+fn optional_latest_pgn_extract_reference() {
+    let Ok(exe) = std::env::var("PLYBRIDGE_TEST_PGN_EXTRACT") else {
+        return;
+    };
+    let c = Cancel::default();
+    let td = tempfile::tempdir().unwrap();
+    let simple = td.path().join("simple.pgn");
+    let record = "[Event \"Synthetic\"]\n[Site \"Example\"]\n[Date \"2026.01.01\"]\n[Round \"1\"]\n[White \"Alice\"]\n[Black \"Bob\"]\n[Result \"1-0\"]\n\n1. e4 $1 (1. d4 d5) e5 1-0\n\n";
+    fs::write(&simple, record.repeat(1000)).unwrap();
+    let before = fs::read(&simple).unwrap();
+    let report = benchmark_export(
+        &simple,
+        Format::Pgn,
+        ReferenceBackend::PgnExtract,
+        Path::new(&exe),
+        3,
+        &c,
+        |_| {},
+    )
+    .unwrap();
+    eprintln!(
+        "PGN portable reference: {}",
+        serde_json::to_string_pretty(&report).unwrap()
+    );
+    assert_eq!(report.reference_records, 1000);
+    assert!(report.permitted_projection_losses.as_ref().unwrap().fields == 0);
+    for lane in &report.lanes {
+        assert_eq!(lane.status, BenchmarkStatus::Valid, "{lane:?}");
+        assert_eq!(lane.trials.len(), 3);
+        assert!(
+            lane.trials
+                .iter()
+                .all(|t| t.digest == report.reference_digest && t.records == 1000)
+        );
+    }
+    assert_eq!(before, fs::read(&simple).unwrap());
+    let rich = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/annotated.pgn");
+    let report = benchmark_export(
+        &rich,
+        Format::Pgn,
+        ReferenceBackend::PgnExtract,
+        Path::new(&exe),
+        1,
+        &c,
+        |_| {},
+    )
+    .unwrap();
+    eprintln!(
+        "PGN comment-placement reference: {}",
+        serde_json::to_string_pretty(&report).unwrap()
+    );
+    assert_eq!(report.lanes[0].status, BenchmarkStatus::Valid);
+    assert_eq!(report.lanes[1].status, BenchmarkStatus::Invalid);
+    assert!(report.lanes[1].median_seconds.is_none());
+}
+
+#[test]
+fn optional_current_cbtool_reference() {
+    let Ok(exe) = std::env::var("PLYBRIDGE_TEST_CBTOOL") else {
+        return;
+    };
+    let c = Cancel::default();
+    for (rel, format) in [
+        ("classic/synthetic-classic.cbh", Format::ChessBase),
+        ("modern/synthetic-modern.2cbh", Format::ChessBase2),
+    ] {
+        let source = native_fixture(rel);
+        let before = fs::read(&source).unwrap();
+        let report = benchmark_export(
+            &source,
+            format,
+            ReferenceBackend::OsChessCbTool,
+            Path::new(&exe),
+            3,
+            &c,
+            |_| {},
+        )
+        .unwrap();
+        eprintln!(
+            "CBTool {rel}: {}",
+            serde_json::to_string_pretty(&report).unwrap()
+        );
+        assert_eq!(report.reference_records, 1);
+        assert_eq!(report.lanes[0].status, BenchmarkStatus::Scoped);
+        assert_eq!(before, fs::read(&source).unwrap());
+        assert_eq!(
+            report.lanes[1].status,
+            BenchmarkStatus::Scoped,
+            "{report:?}"
+        );
+        assert_eq!(report.lanes[1].trials.len(), 3);
+        assert!(
+            report.lanes[1]
+                .trials
+                .iter()
+                .all(|t| t.digest == report.reference_digest && t.records == 1)
+        );
+    }
 }

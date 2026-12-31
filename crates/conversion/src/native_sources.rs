@@ -184,12 +184,11 @@ fn archive_read(
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| e.eq_ignore_ascii_case("cbh") || e.eq_ignore_ascii_case("2cbh"))
+            && header.replace(rel).is_some()
         {
-            if header.replace(rel).is_some() {
-                return Err(NativeError::Unsupported(
-                    "archive containing multiple ChessBase databases",
-                ));
-            }
+            return Err(NativeError::Unsupported(
+                "archive containing multiple ChessBase databases",
+            ));
         }
         coverage.archive_members += 1;
         coverage.archive_asset_members += u64::from(m.is_asset());

@@ -23,8 +23,12 @@ The application SHALL expose reproducible operation-specific driver comparisons 
 - **THEN** disclose the reason and do not rank it as a valid speed result.
 
 #### Scenario: Optional external reference
-- **WHEN** an operator explicitly selects a trusted compatible Scid exporter
-- **THEN** run only on a bounded disposable source-family copy, preserve originals and verify exported output; no automatic installation or network use.
+- **WHEN** an operator explicitly selects a trusted compatible Scid, PGN-extract, or CBTool exporter
+- **THEN** run only on a bounded disposable source-family copy, preserve originals and verify exported output; no automatic installation or network use; bounded owned artifacts, reap direct child processes on every failure or cancellation.
+
+#### Scenario: Known native projection
+- **WHEN** a PGN output necessarily excludes known native-only attributes or nonplayable slots
+- **THEN** disclose the exact approved projection loss and coverage, compare only equivalent representable outputs, and label admitted results as scoped rather than complete-native equivalence. Unexpected losses remain invalid.
 
 #### Scenario: Memory measurement absent
 - **WHEN** only parent process high-water memory is measured

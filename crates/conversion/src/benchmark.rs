@@ -27,7 +27,8 @@ pub fn driver_registry() -> Vec<DriverAdmission> {
         ("scidvault-native","native","SI3/SI4/SI5 read; UTF-8 legacy text contract"),
         ("scidvault-si4-export","not integrated","Upstream fresh SI4 staged writer; separate multi-file destination admission"),
         ("official-scid","optional","Optional external GPL Scid PGN export comparison; user-selected trusted scidpgn; SI3/SI4 only, verified output"),
-        ("oschess-cb-bridge","unavailable","Optional external CBH/2CBH read reference; current public reader, not accepted writer"),
+        ("pgn-extract","optional","Optional external GPL-3 PGN re-export; strict logical equality required; unsupported comment placement mismatches are not ranked"),
+        ("oschess-cb-bridge","optional","Optional external AGPL CBH/2CBH PGN export reference; matching projected output required; not a writer"),
         ("brett-chess","unavailable","MIT classic/2CBH/SCID writer candidate; known 2CBA annotation limitations; no admitted command contract"),
     ].into_iter().map(|(id,status,scope)|DriverAdmission{id:id.into(),status:status.into(),scope:scope.into()}).collect()
 }
@@ -69,8 +70,12 @@ pub struct BenchmarkReport {
     pub memory_scope: String,
     pub digest_schema: String,
     pub reference_executable_sha256: Option<String>,
+    pub reference_companion_sha256: Option<String>,
+    pub reference_configuration: Option<String>,
+    pub permitted_projection_losses: Option<crate::Losses>,
     pub reference_digest: String,
     pub reference_records: u64,
+    pub reference_coverage: SourceCoverage,
     pub lanes: Vec<BenchmarkLane>,
 }
 fn direct_pgn(
@@ -151,15 +156,14 @@ fn trial(
 fn matches_reference(a: &BenchmarkTrial, b: &BenchmarkTrial) -> bool {
     a.records == b.records && a.digest == b.digest && a.source_coverage == b.source_coverage
 }
-fn process_peak() -> Option<u64> {
+pub(crate) fn process_peak() -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
         let s = std::fs::read_to_string("/proc/self/status").ok()?;
-        return s
-            .lines()
+        s.lines()
             .find_map(|l| l.strip_prefix("VmHWM:"))
             .and_then(|l| l.split_whitespace().next())
-            .and_then(|l| l.parse().ok());
+            .and_then(|l| l.parse().ok())
     }
     #[cfg(not(target_os = "linux"))]
     None
@@ -266,280 +270,5 @@ pub fn benchmark_read(
             records_per_second: None,
         });
     }
-    Ok(BenchmarkReport{schema_version:1,format,operation:"full logical read + SHA256 verification".into(),selected_file_bytes:path.metadata()?.len(),source_scope:"Selected file size (companion families may contain additional files); source coverage included in every trial.".into(),warmups:1,order:"Untimed native admission, one warmup each, alternating forward/reverse lane order, warm filesystem cache; no cold-cache claim".into(),peak_process_rss_kib:process_peak(),memory_scope:"Process-wide high-water RSS on Linux only, not isolated per driver".into(),digest_schema:"plybridge-logical-v2-sha256".into(),reference_executable_sha256:None,reference_digest:reference.digest,reference_records:reference.records,lanes})
-}
-
-/// A distinct export workload, with a qualified, caller-selected official
-/// Scid scidpgn executable. No bundled GPL-2-only code or implicit downloads.
-/// Both lanes export the same disposable SCID source to new PGN files, then
-/// independently reopen and compare exactly the authorized logical projection.
-/// The staged source copy and verification are outside both measured intervals.
-pub fn benchmark_scid_export(
-    source: &Path,
-    format: Format,
-    executable: &Path,
-    runs: usize,
-    cancel: &Cancel,
-    mut progress: impl FnMut(Progress),
-) -> Result<BenchmarkReport> {
-    use crate::{Losses, Policy, project, verify};
-    use std::{
-        fs,
-        io::{BufWriter, Write},
-        process::{Command, Stdio},
-        time::Duration,
-    };
-    if !matches!(format, Format::Scid3 | Format::Scid4) || !(1..=9).contains(&runs) {
-        return Err(fail("Reference SCID export supports SI3/SI4, 1..9 trials"));
-    }
-    let exe = executable.canonicalize()?;
-    if !exe.is_file() {
-        return Err(fail("Select a trusted installed scidpgn executable"));
-    }
-    let source = source.canonicalize()?;
-    let suffix = if format == Format::Scid3 { "3" } else { "4" };
-    let temp = tempfile::Builder::new()
-        .prefix("plybridge-reference-")
-        .tempdir()?;
-    let fixture = temp.path().join(format!("source.si{suffix}"));
-    let mut bytes = 0u64;
-    // Deliberately bounded external benchmark staging; original native
-    // benchmark remains available without a duplicate database.
-    for ext in [
-        format!("si{suffix}"),
-        format!("sn{suffix}"),
-        format!("sg{suffix}"),
-    ] {
-        cancel.check()?;
-        let member = source.with_extension(&ext);
-        let len = member.metadata()?.len();
-        bytes = bytes
-            .checked_add(len)
-            .ok_or_else(|| fail("SCID source size overflow"))?;
-        if bytes > 1024 * 1024 * 1024 {
-            return Err(fail(
-                "External reference benchmark source-copy limit: 1 GiB",
-            ));
-        }
-        let out = fixture.with_extension(ext);
-        // Bounded copy, cancellation between 1 MiB reads.
-        let mut input = BufReader::new(File::open(member)?);
-        let mut writer = BufWriter::new(File::create_new(out)?);
-        let mut buf = vec![0u8; 1024 * 1024];
-        loop {
-            cancel.check()?;
-            let n = input.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            writer.write_all(&buf[..n])?;
-        }
-        writer.flush()?;
-    }
-    use sha2::{Digest, Sha256};
-    let mut hash = Sha256::new();
-    let mut exe_file = File::open(&exe)?;
-    let mut buf = [0u8; 65536];
-    loop {
-        cancel.check()?;
-        let n = exe_file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buf[..n]);
-    }
-    let executable_sha = format!("{:x}", hash.finalize());
-    let mut logical = Logical::new();
-    let mut coverage = SourceCoverage::default();
-    let mut loss = Losses::default();
-    visit_accounted(&fixture, format, cancel, &mut coverage, |mut r| {
-        project(
-            &mut r,
-            Format::Pgn,
-            Policy::NativeProjection,
-            &mut loss,
-            logical.count + 1,
-        )?;
-        logical.add(&r)
-    })?;
-    let (records, digest) = logical.finish();
-    let mut lanes = vec![
-        BenchmarkLane {
-            driver: "scidvault-native → PgnVault PGN".into(),
-            status: BenchmarkStatus::Valid,
-            reason: None,
-            trials: vec![],
-            median_seconds: None,
-            records_per_second: None,
-        },
-        BenchmarkLane {
-            driver: "external scidpgn (caller-selected)".into(),
-            status: BenchmarkStatus::Valid,
-            reason: None,
-            trials: vec![],
-            median_seconds: None,
-            records_per_second: None,
-        },
-    ];
-    for n in 0..=runs {
-        for j in 0..2 {
-            let i = if n % 2 == 0 { j } else { 1 - j };
-            if lanes[i].status == BenchmarkStatus::Invalid {
-                continue;
-            }
-            cancel.check()?;
-            let target = temp.path().join(format!("lane-{i}-{n}.pgn"));
-            let result = (|| -> Result<BenchmarkTrial> {
-                let t = Instant::now();
-                if i == 0 {
-                    let mut out = BufWriter::new(File::create_new(&target)?);
-                    let mut c = SourceCoverage::default();
-                    let mut losses = Losses::default();
-                    let mut ordinal = 0u64;
-                    visit_accounted(&fixture, format, cancel, &mut c, |mut r| {
-                        ordinal += 1;
-                        project(
-                            &mut r,
-                            Format::Pgn,
-                            Policy::NativeProjection,
-                            &mut losses,
-                            ordinal,
-                        )?;
-                        plybyte::pgn::write_pgn(&r.game, &mut out, cancel)?;
-                        if ordinal.is_multiple_of(4096) {
-                            if out.get_ref().metadata().map_err(native)?.len()
-                                > 2 * 1024 * 1024 * 1024
-                            {
-                                return Err(crate::NativeError::ResourceLimit);
-                            }
-                            progress(Progress {
-                                phase: Phase::Writing,
-                                records: ordinal,
-                            });
-                        }
-                        Ok(())
-                    })?;
-                    out.flush()?;
-                    out.get_ref().sync_all()?;
-                } else {
-                    let stdout = File::create_new(&target)?;
-                    let stderr = File::create_new(temp.path().join(format!("lane-{i}-{n}.log")))?;
-                    let mut paths = vec![
-                        exe.parent()
-                            .ok_or_else(|| fail("Executable parent missing"))?
-                            .to_owned(),
-                    ];
-                    if let Some(old) = std::env::var_os("PATH") {
-                        paths.extend(std::env::split_paths(&old));
-                    }
-                    let path = std::env::join_paths(paths).map_err(|e| fail(e.to_string()))?;
-                    let mut child = Command::new(&exe)
-                        .arg(&fixture)
-                        .current_dir(temp.path())
-                        .env("PATH", path)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::from(stdout))
-                        .stderr(Stdio::from(stderr))
-                        .spawn()?;
-                    loop {
-                        if let Some(status) = child.try_wait()? {
-                            if !status.success() {
-                                return Err(fail(format!("Reference export exited {status}")));
-                            }
-                            break;
-                        }
-                        if cancel.check().is_err()
-                            || t.elapsed() > Duration::from_secs(600)
-                            || target.metadata()?.len() > 2 * 1024 * 1024 * 1024
-                        {
-                            let _ = child.kill();
-                            let _ = child.wait();
-                            cancel.check()?;
-                            return Err(fail(
-                                "Reference export exceeded 10-minute or 2-GiB output trial bound",
-                            ));
-                        }
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
-                    std::fs::OpenOptions::new()
-                        .write(true)
-                        .open(&target)?
-                        .sync_all()?;
-                }
-                let elapsed = t.elapsed().as_secs_f64();
-                let output_bytes = target.metadata()?.len();
-                if output_bytes > 2 * 1024 * 1024 * 1024 {
-                    return Err(fail("Reference export exceeded 2-GiB output trial bound"));
-                }
-                let v = verify(
-                    &fixture,
-                    format,
-                    &target,
-                    Format::Pgn,
-                    Policy::NativeProjection,
-                    cancel,
-                )?;
-                if !v.equal
-                    || v.source_digest != digest
-                    || v.source_records != records
-                    || v.source_coverage != coverage
-                {
-                    return Err(fail(format!(
-                        "Reference/output mismatch: expected {records} records, got {}; exact logical digest equality {}",
-                        v.destination_records, v.equal
-                    )));
-                }
-                Ok(BenchmarkTrial {
-                    elapsed_seconds: elapsed,
-                    records,
-                    digest: digest.clone(),
-                    source_coverage: coverage.clone(),
-                    output_bytes: Some(output_bytes),
-                })
-            })();
-            match result {
-                Ok(trial) => {
-                    if n != 0 {
-                        lanes[i].trials.push(trial);
-                    }
-                }
-                Err(e) if e.cancelled => return Err(e),
-                Err(e) => {
-                    lanes[i].status = BenchmarkStatus::Invalid;
-                    lanes[i].reason = Some(e.to_string());
-                }
-            }
-            let _ = fs::remove_file(target); // owned benchmark-only output
-        }
-    }
-    for lane in &mut lanes {
-        if lane.status != BenchmarkStatus::Valid {
-            continue;
-        }
-        // Explicit PGN projection is the comparison contract, not a claim of
-        // proprietary metadata fidelity. A native source with skipped slots
-        // is not ranked as full-source equivalent.
-        if coverage.requires_projection_consent() {
-            lane.status = BenchmarkStatus::Scoped;
-            lane.reason = Some(
-                "Verified authorized playable PGN projection, not full native source fidelity"
-                    .into(),
-            );
-        }
-        let mut values = lane
-            .trials
-            .iter()
-            .map(|t| t.elapsed_seconds)
-            .collect::<Vec<_>>();
-        values.sort_by(f64::total_cmp);
-        let mid = values.len() / 2;
-        let med = if values.len().is_multiple_of(2) {
-            (values[mid - 1] + values[mid]) / 2.
-        } else {
-            values[mid]
-        };
-        lane.median_seconds = Some(med);
-        lane.records_per_second = Some(records as f64 / med.max(f64::EPSILON));
-    }
-    Ok(BenchmarkReport{schema_version:1,format,operation:"SCID → verified PGN export (timed export only; validation outside both lanes)".into(),selected_file_bytes:bytes,source_scope:"Complete disposable SI3/SI4 source family copy, <=1 GiB; no original source changes. Explicit PGN projection verified record-by-record digest.".into(),warmups:1,order:"One warmup each, alternating forward/reverse, warm filesystem cache, no cold-cache claim; subprocess startup and cancellation polling included (1 ms interval; scheduler jitter possible)".into(),peak_process_rss_kib:process_peak(),memory_scope:"Parent high-water RSS on Linux only; external child RSS unavailable, not a memory ranking".into(),digest_schema:"plybridge-logical-v2-sha256".into(),reference_executable_sha256:Some(executable_sha),reference_digest:digest,reference_records:records,lanes})
+    Ok(BenchmarkReport{schema_version:2,format,operation:"full logical read + SHA256 verification".into(),selected_file_bytes:path.metadata()?.len(),source_scope:"Selected file size (companion families may contain additional files); source coverage included in every trial.".into(),warmups:1,order:"Untimed native admission, one warmup each, alternating forward/reverse lane order, warm filesystem cache; no cold-cache claim".into(),peak_process_rss_kib:process_peak(),memory_scope:"Process-wide high-water RSS on Linux only, not isolated per driver".into(),digest_schema:"plybridge-logical-v2-sha256".into(),reference_executable_sha256:None,reference_companion_sha256:None,reference_configuration:None,permitted_projection_losses:None,reference_digest:reference.digest,reference_records:reference.records,reference_coverage:reference.source_coverage,lanes})
 }

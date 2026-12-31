@@ -224,7 +224,7 @@ impl Workspace {
     }
     fn start_benchmark(
         &mut self,
-        reference: Option<PathBuf>,
+        reference: Option<(core::ReferenceBackend, PathBuf)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -238,7 +238,7 @@ impl Workspace {
         let format = info.driver.format;
         self.benchmark_report = None;
         self.status = if reference.is_some() {
-            "Comparing verified SCID exports…"
+            "Comparing verified PGN exports…"
         } else {
             "Benchmarking full logical read…"
         }
@@ -254,8 +254,8 @@ impl Workspace {
                 let progress = |p| {
                     worker.lock().expect("mailbox").progress = Some(p);
                 };
-                let r = if let Some(exe) = reference {
-                    core::benchmark_scid_export(&source, format, &exe, 3, &cancel, progress)
+                let r = if let Some((backend, exe)) = reference {
+                    core::benchmark_export(&source, format, backend, &exe, 3, &cancel, progress)
                 } else {
                     core::benchmark_read(&source, format, 3, &cancel, progress)
                 };
@@ -448,6 +448,18 @@ impl Render for Workspace {
                     rss as f64 / 1024.
                 )));
             }
+            if r.reference_coverage.requires_projection_consent() {
+                details=details.child(Label::new(format!("Source scope: {} slots · {} deleted · {} nonplayable · {} omitted annotations · {} metadata-limited records",
+                r.reference_coverage.slots,r.reference_coverage.deleted,r.reference_coverage.nonplayable,r.reference_coverage.omitted_annotation_items,r.reference_coverage.metadata_incomplete_records)));
+            }
+            if let Some(loss) = &r.permitted_projection_losses
+                && loss.fields != 0
+            {
+                details = details.child(Label::new(format!(
+                    "Representable PGN projection · {} native fields omitted across {} records",
+                    loss.fields, loss.records
+                )));
+            }
             for (index, lane) in r.lanes.iter().enumerate() {
                 let mut measurement = match (lane.median_seconds, lane.records_per_second) {
                     (Some(s), Some(rate)) => format!("{s:.3} s · {rate:.0} records/s"),
@@ -458,9 +470,14 @@ impl Render for Workspace {
                 }
                 details = details.child(
                     Label::new(format!(
-                        "{} · {:?} · {}{}",
+                        "{} · {} · {}{}",
                         lane.driver,
-                        lane.status,
+                        match lane.status {
+                            core::BenchmarkStatus::Valid => "Verified",
+                            core::BenchmarkStatus::Scoped => "Verified projection",
+                            core::BenchmarkStatus::Invalid => "Not equivalent / failed",
+                            core::BenchmarkStatus::Unavailable => "Unavailable",
+                        },
                         measurement,
                         lane.reason
                             .as_ref()
@@ -519,23 +536,32 @@ impl Render for Workspace {
                     ),
             );
         }
-        if !busy
-            && self.inspection.as_ref().is_some_and(|i| {
-                matches!(i.driver.format, core::Format::Scid3 | core::Format::Scid4)
-            })
-        {
-            actions = actions.child(
-                Button::new("compare-scid")
-                    .label("Compare SCID export…")
-                    .on_click(cx.listener(|this, _, window, cx| {
+        if !busy && let Some(info) = &self.inspection {
+            let choice = match info.driver.format {
+                core::Format::Pgn => {
+                    Some((core::ReferenceBackend::PgnExtract, "Compare PGN export…"))
+                }
+                core::Format::Scid3 | core::Format::Scid4 => {
+                    Some((core::ReferenceBackend::OfficialScid, "Compare SCID export…"))
+                }
+                core::Format::ChessBase | core::Format::ChessBase2 => Some((
+                    core::ReferenceBackend::OsChessCbTool,
+                    "Compare ChessBase export…",
+                )),
+                _ => None,
+            };
+            if let Some((backend, label)) = choice {
+                actions = actions.child(Button::new("compare-external").label(label).on_click(
+                    cx.listener(move |this, _, window, cx| {
                         if let Some(path) = rfd::FileDialog::new()
-                            .set_title("Select trusted installed Scid scidpgn executable")
+                            .set_title(format!("Select trusted installed {}", backend.label()))
                             .pick_file()
                         {
-                            this.start_benchmark(Some(path), window, cx);
+                            this.start_benchmark(Some((backend, path)), window, cx);
                         }
-                    })),
-            );
+                    }),
+                ));
+            }
         }
         if self.receipt.is_some() && !busy {
             actions = actions.child(
