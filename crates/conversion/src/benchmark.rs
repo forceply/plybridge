@@ -255,10 +255,7 @@ pub fn benchmark_read(
             }
             .into(),
             status: BenchmarkStatus::Unavailable,
-            reason: Some(
-                "No installed same-contract raw-read adapter. For SI3/SI4 use the separate verified PGN export comparison."
-                    .into(),
-            ),
+            reason: Some(if matches!(format,Format::Scid3|Format::Scid4) {"No installed same-contract raw-read adapter. Use the separate verified PGN export comparison."} else {"No independently qualified same-contract adapter installed for this format."}.into()),
             trials: vec![],
             median_seconds: None,
             records_per_second: None,
@@ -405,6 +402,11 @@ pub fn benchmark_scid_export(
                         )?;
                         plybyte::pgn::write_pgn(&r.game, &mut out, cancel)?;
                         if ordinal.is_multiple_of(4096) {
+                            if out.get_ref().metadata().map_err(native)?.len()
+                                > 2 * 1024 * 1024 * 1024
+                            {
+                                return Err(crate::NativeError::ResourceLimit);
+                            }
                             progress(Progress {
                                 phase: Phase::Writing,
                                 records: ordinal,
@@ -454,7 +456,10 @@ pub fn benchmark_scid_export(
                         }
                         std::thread::sleep(Duration::from_millis(10));
                     }
-                    File::open(&target)?.sync_all()?;
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(&target)?
+                        .sync_all()?;
                 }
                 let elapsed = t.elapsed().as_secs_f64();
                 let output_bytes = target.metadata()?.len();

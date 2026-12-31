@@ -432,11 +432,25 @@ impl Render for Workspace {
         }
         if let Some(r) = &self.benchmark_report {
             details = details.child(Label::new(r.operation.clone()).font_semibold());
+            details = details.child(Label::new(format!(
+                "{} records · {:.2} MiB input",
+                r.reference_records,
+                r.selected_file_bytes as f64 / 1048576.
+            )));
+            if let Some(rss) = r.peak_process_rss_kib {
+                details = details.child(Label::new(format!(
+                    "Process peak: {:.1} MiB (not per-driver)",
+                    rss as f64 / 1024.
+                )));
+            }
             for (index, lane) in r.lanes.iter().enumerate() {
-                let measurement = match (lane.median_seconds, lane.records_per_second) {
+                let mut measurement = match (lane.median_seconds, lane.records_per_second) {
                     (Some(s), Some(rate)) => format!("{s:.3} s · {rate:.0} records/s"),
                     _ => "Not ranked".into(),
                 };
+                if let Some(bytes) = lane.trials.first().and_then(|t| t.output_bytes) {
+                    measurement.push_str(&format!(" · {:.2} MiB output", bytes as f64 / 1048576.));
+                }
                 details = details.child(
                     Label::new(format!(
                         "{} · {:?} · {}{}",
