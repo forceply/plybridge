@@ -409,6 +409,7 @@ fn run_writer(
     log: &Path,
     cancel: &Cancel,
 ) -> Result<()> {
+    cancel.check()?;
     let log_file = OpenOptions::new().write(true).create_new(true).open(log)?;
     let mut command = Command::new(helper);
     command

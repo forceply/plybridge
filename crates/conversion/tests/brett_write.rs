@@ -144,11 +144,17 @@ fn fake_helper_incomplete_sidecar_and_cancellation_fail_closed() {
     let c = Cancel::default();
     let p = plan_brett_write(&source, &dest, Format::ChessBase2, &tool).unwrap();
     let started = std::time::Instant::now();
+    let mut cancellation = None;
     let r = execute_brett_write(p, &c, |p| {
-        if matches!(p.phase, Phase::Writing) {
-            c.cancel();
+        if matches!(p.phase, Phase::Writing) && cancellation.is_none() {
+            let signal = c.clone();
+            cancellation = Some(std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                signal.cancel();
+            }));
         }
     });
+    cancellation.expect("child phase").join().unwrap();
     assert_eq!(r.outcome, Outcome::Cancelled);
     assert!(started.elapsed().as_secs() < 5);
     assert!(!dest.exists());
