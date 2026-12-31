@@ -31,6 +31,7 @@ pub fn driver_registry() -> Vec<DriverAdmission> {
         ("pgn-extract","optional","Optional external GPL-3 PGN re-export; strict logical equality required; unsupported comment placement mismatches are not ranked"),
         ("oschess-cb-bridge","optional","Optional independently installed AGPL CBH/2CBH PGN export; actual verified conversion or reference benchmark with matching projected output; no CBH writer"),
         ("brett-chess","optional","Isolated MIT 0.3.5 driver; classic CBH/SI3/SI4/PGN export reference, 2CBH generation 0x26 and no annotation sidecar; actual admitted projected output must match"),
+        ("brett-write",if crate::si4_output::available() {"optional"} else {"unavailable"},"Strict authored PGN to fresh classic CBH, 0x26 2CBH without annotations, or SI4; independently verified complete family, no source loss or overwrite"),
     ].into_iter().map(|(id,status,scope)|DriverAdmission{id:id.into(),status:status.into(),scope:scope.into()}).collect()
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
