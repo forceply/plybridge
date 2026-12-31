@@ -317,12 +317,23 @@ fn compare_family(
             .contains(&f.as_str())
         })
     {
-        return Err(fail("Unadmitted target-generated metadata normalization"));
+        return Err(fail(format!(
+            "Unadmitted target-generated metadata normalization: {:?}",
+            target_normalizations.native_attribute_fields
+        )));
     }
     if !target_coverage_ok(&target_coverage, format, b.count) {
-        return Err(fail(
-            "Target has omitted/unresolved, nonplayable, or otherwise unadmitted coverage",
-        ));
+        return Err(fail(format!(
+            "Target has unadmitted coverage: omitted annotations {}, unresolved attachments {}, nonplayable {}, deleted {}, decoding fallback {}, language omissions {}, unknown annotation codes {:?}; details {:?}",
+            target_coverage.omitted_annotation_items,
+            target_coverage.unresolved_attachments,
+            target_coverage.nonplayable,
+            target_coverage.deleted,
+            target_coverage.decoding_fallback,
+            target_coverage.language_labels_omitted,
+            target_coverage.unsupported_annotation_codes,
+            target_coverage
+        )));
     }
     let mut logical = comparison(a, b, Policy::Strict, Losses::default(), coverage);
     logical.digest_schema = DIGEST_SCHEMA.into();

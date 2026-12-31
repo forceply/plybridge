@@ -155,3 +155,29 @@ fn fake_helper_incomplete_sidecar_and_cancellation_fail_closed() {
     assert_eq!(fs::read_to_string(&source).unwrap(), SIMPLE);
     no_residue(root.path());
 }
+
+#[test]
+fn standalone_brett_verification_refuses_wrong_content_and_extra_family_member() {
+    let Some(helper) = helper() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.pgn");
+    fs::write(&source, SIMPLE).unwrap();
+    let dest = root.path().join("family");
+    let c = Cancel::default();
+    let p = plan_brett_write(&source, &dest, Format::ChessBase2, &helper).unwrap();
+    let r = execute_brett_write(p, &c, |_| {});
+    assert_eq!(r.outcome, Outcome::Completed, "{r:#?}");
+    let other = root.path().join("other.pgn");
+    fs::write(
+        &other,
+        SIMPLE.replace("[White \"Alice\"]", "[White \"Other\"]"),
+    )
+    .unwrap();
+    let mismatch = verify_brett_write(&other, &dest, Format::ChessBase2, &c).unwrap();
+    assert!(!mismatch.logical.equal);
+    fs::write(dest.join("database.brettann"), b"unexpected").unwrap();
+    assert!(verify_brett_write(&source, &dest, Format::ChessBase2, &c).is_err());
+    assert_eq!(fs::read_to_string(&source).unwrap(), SIMPLE);
+}
