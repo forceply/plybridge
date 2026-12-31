@@ -1,0 +1,6 @@
+- [x] Define representative shared native workloads and independent streamed oracle.
+- [x] Implement bounded admission, exact digest, timing and explicit unavailable results.
+- [x] Integrate CLI/desktop query benchmark action.
+- [x] Qualify actual PGN/PlyByte/SI4/classic and modern ChessBase fixtures including variation exclusion, material/custom start, terminal continuation and native PGN star-result policy (7 core and 3 focused tests passed on Linux).
+- [ ] Verify CLI JSON/text smoke and desktop accessibility through actual built application; native OS matrix remains pending.
+- [ ] Validate fmt, clippy, OpenSpec and tests; record actual results only.

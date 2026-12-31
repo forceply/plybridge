@@ -4,6 +4,7 @@
 pub use plybyte::Cancel;
 mod benchmark;
 mod native_sources;
+mod query_benchmark;
 mod reference_benchmark;
 mod si4_output;
 pub use benchmark::{
@@ -14,6 +15,9 @@ use plybyte::{
     Error as NativeError, GameId, NativeDatabase, NativeOptions, ProfileOptions,
     Result as NativeResult, pgn,
     records::{PlayableRecord, RecordAttributes},
+};
+pub use query_benchmark::{
+    QueryBenchCase, QueryBenchTrial, QueryBenchmarkConfig, QueryBenchmarkReport, benchmark_queries,
 };
 pub use reference_benchmark::{ReferenceBackend, benchmark_export, benchmark_scid_export};
 use serde::{Deserialize, Serialize};

@@ -60,6 +60,27 @@ enum Command {
         #[arg(long, conflicts_with_all=["scid_reference","pgn_reference"])]
         cbtool_reference: Option<PathBuf>,
     },
+    /// Benchmark verified player, year, material, position and opening queries.
+    QueryBenchmark {
+        source: PathBuf,
+        #[arg(long, value_enum)]
+        source_format: Option<FileFormat>,
+        /// Either colour; omit to choose the first previewed named player.
+        #[arg(long)]
+        player: Option<String>,
+        #[arg(long, default_value_t = 2000)]
+        since_year: u16,
+        /// Exact standard-chess FEN. Default is the position after 1.e4.
+        #[arg(long)]
+        position_fen: Option<String>,
+        #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=1000))]
+        page_size: u32,
+        /// Maximum exact membership to verify before timing a workload.
+        #[arg(long, default_value_t=100_000, value_parser=clap::value_parser!(u64).range(1..=10_000_000))]
+        membership_limit: u64,
+        #[arg(long, default_value_t=3, value_parser=clap::value_parser!(u32).range(1..=9))]
+        runs: u32,
+    },
     /// Inspect a source with a bounded preview.
     Inspect {
         source: PathBuf,
@@ -197,6 +218,72 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                     .lanes
                     .iter()
                     .any(|l| l.status == core::BenchmarkStatus::Invalid)
+                {
+                    2
+                } else {
+                    0
+                },
+            )
+        }
+        Command::QueryBenchmark {
+            source,
+            source_format,
+            player,
+            since_year,
+            position_fen,
+            page_size,
+            membership_limit,
+            runs,
+        } => {
+            let mut config = core::QueryBenchmarkConfig {
+                player,
+                since_year,
+                page_size: page_size as usize,
+                membership_limit,
+                runs: runs as usize,
+                ..Default::default()
+            };
+            if let Some(fen) = position_fen {
+                config.position_fen = fen;
+            }
+            let report = core::benchmark_queries(
+                &source,
+                format(&source, source_format)?,
+                config,
+                cancel,
+                |p| {
+                    if p.records.is_multiple_of(4096) {
+                        eprintln!("{:?}: {} records", p.phase, p.records);
+                    }
+                },
+            )?;
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).expect("query benchmark report")
+                );
+            } else {
+                println!(
+                    "{} prepared: {:?} s; streamed oracle {:.3} s",
+                    report.driver.id, report.preparation_seconds, report.oracle_seconds
+                );
+                for c in &report.cases {
+                    println!(
+                        "{}: {:?}; count {:?}; count/statistics {:?} s, first page {:?} s; {}",
+                        c.operation,
+                        c.status,
+                        c.observed_count,
+                        c.median_count_or_statistics_seconds,
+                        c.median_first_page_seconds,
+                        c.reason.as_deref().unwrap_or("verified membership")
+                    );
+                }
+            }
+            Ok(
+                if report
+                    .cases
+                    .iter()
+                    .any(|c| c.status == core::BenchmarkStatus::Invalid)
                 {
                     2
                 } else {

@@ -85,6 +85,7 @@ enum Finished {
     Inspection(core::Result<core::Inspection>),
     Conversion(Box<core::Receipt>),
     Benchmark(core::Result<core::BenchmarkReport>),
+    QueryBenchmark(core::Result<core::QueryBenchmarkReport>),
 }
 #[derive(Default)]
 struct Mailbox {
@@ -97,6 +98,7 @@ struct Workspace {
     inspection: Option<core::Inspection>,
     receipt: Option<core::Receipt>,
     benchmark_report: Option<core::BenchmarkReport>,
+    query_benchmark_report: Option<core::QueryBenchmarkReport>,
     target: core::Format,
     cbtool: Option<PathBuf>,
     status: String,
@@ -124,6 +126,7 @@ impl Workspace {
             inspection: None,
             receipt: None,
             benchmark_report: None,
+            query_benchmark_report: None,
             target: core::Format::Pgn,
             cbtool: None,
             status: "Open a local chess database.".into(),
@@ -170,6 +173,7 @@ impl Workspace {
         self.inspection = None;
         self.receipt = None;
         self.benchmark_report = None;
+        self.query_benchmark_report = None;
         self.policy = core::Policy::Strict;
         self.cbtool = None;
         self.show_details = false;
@@ -275,6 +279,7 @@ impl Workspace {
         let source = source.clone();
         let format = info.driver.format;
         self.benchmark_report = None;
+        self.query_benchmark_report = None;
         self.status = if reference.is_some() {
             "Comparing verified PGN exports…"
         } else {
@@ -302,6 +307,44 @@ impl Workspace {
         if let Err(e) = spawned {
             self.cancel = None;
             self.status = format!("Cannot start benchmark: {e}");
+            cx.notify();
+            return;
+        }
+        self.poll(mailbox, window, cx);
+    }
+    fn start_query_benchmark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        let (Some(source), Some(info)) = (&self.source, &self.inspection) else {
+            return;
+        };
+        let source = source.clone();
+        let format = info.driver.format;
+        self.benchmark_report = None;
+        self.query_benchmark_report = None;
+        self.status = "Verifying representative database queries…".into();
+        let cancel = core::Cancel::default();
+        self.cancel = Some(cancel.clone());
+        let mailbox = Arc::new(Mutex::new(Mailbox::default()));
+        let worker = mailbox.clone();
+        let spawned = std::thread::Builder::new()
+            .name("plybridge-query-benchmark".into())
+            .stack_size(core::WORKER_STACK_BYTES)
+            .spawn(move || {
+                let progress = |p| worker.lock().expect("mailbox").progress = Some(p);
+                let r = core::benchmark_queries(
+                    &source,
+                    format,
+                    core::QueryBenchmarkConfig::default(),
+                    &cancel,
+                    progress,
+                );
+                worker.lock().expect("mailbox").finished = Some(Finished::QueryBenchmark(r));
+            });
+        if let Err(e) = spawned {
+            self.cancel = None;
+            self.status = format!("Cannot start query benchmark: {e}");
             cx.notify();
             return;
         }
@@ -374,6 +417,21 @@ impl Workspace {
                             }
                             Finished::Benchmark(Err(e)) => {
                                 this.status = format!("Benchmark failed: {e}")
+                            }
+                            Finished::QueryBenchmark(Ok(report)) => {
+                                let verified = report
+                                    .cases
+                                    .iter()
+                                    .filter(|c| c.full_membership_verified)
+                                    .count();
+                                this.status = format!(
+                                    "Query benchmark complete: {verified} of {} workloads verified",
+                                    report.cases.len()
+                                );
+                                this.query_benchmark_report = Some(report);
+                            }
+                            Finished::QueryBenchmark(Err(e)) => {
+                                this.status = format!("Query benchmark failed: {e}");
                             }
                         }
                     }
@@ -700,6 +758,54 @@ impl Render for Workspace {
                 details = details.child(lane_card);
             }
         }
+        if let Some(r) = &self.query_benchmark_report {
+            details = details.child(Label::new("Representative query benchmark").font_semibold());
+            details = details.child(Label::new(format!(
+                "Preparation: {} · streamed oracle {:.2} s",
+                r.preparation_seconds
+                    .map(|s| format!("{s:.2} s"))
+                    .unwrap_or_else(|| "unavailable".into()),
+                r.oracle_seconds
+            )));
+            if let Some(name) = &r.config.player {
+                details = details.child(Label::new(format!(
+                    "Player: {name}; year ≥ {}; position after 1.e4",
+                    r.config.since_year
+                )));
+            }
+            for (i, c) in r.cases.iter().enumerate() {
+                let measured = match (
+                    c.median_count_or_statistics_seconds,
+                    c.median_first_page_seconds,
+                ) {
+                    (Some(a), Some(b)) => format!(
+                        "{} games · count/stats {:.1} ms · first page {:.1} ms",
+                        c.observed_count.unwrap_or_default(),
+                        a * 1000.,
+                        b * 1000.
+                    ),
+                    _ => "Not measured".into(),
+                };
+                details = details.child(
+                    Label::new(format!(
+                        "{} · {} · {}{}",
+                        c.operation,
+                        match c.status {
+                            core::BenchmarkStatus::Valid => "Verified",
+                            core::BenchmarkStatus::Scoped => "Verified projection",
+                            core::BenchmarkStatus::Invalid => "Invalid",
+                            core::BenchmarkStatus::Unavailable => "Unavailable",
+                        },
+                        measured,
+                        c.reason
+                            .as_ref()
+                            .map(|r| format!(" · {r}"))
+                            .unwrap_or_default()
+                    ))
+                    .id(("query-benchmark-case", i)),
+                );
+            }
+        }
         if let Some(r) = &self.receipt {
             details = details.child(Label::new(format!(
                 "{}: {:.3} s · {} records",
@@ -754,6 +860,16 @@ impl Render for Workspace {
                     .disabled(self.inspection.is_none())
                     .on_click(
                         cx.listener(|this, _, window, cx| this.start_benchmark(None, window, cx)),
+                    ),
+            );
+        }
+        if !busy {
+            actions = actions.child(
+                Button::new("query-benchmark")
+                    .label("Benchmark queries")
+                    .disabled(self.inspection.is_none())
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.start_query_benchmark(window, cx)),
                     ),
             );
         }
