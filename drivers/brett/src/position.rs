@@ -33,4 +33,3 @@ fn castle_destination(king: Square, rook: Square) -> Square {
     };
     Square::from_coords(file, king.rank())
 }
-

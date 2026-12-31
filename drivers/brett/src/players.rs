@@ -331,4 +331,3 @@ fn looks_online(event: &str, site: &str) -> bool {
     // Chess.com tournament events per the detector above also count.
     is_chesscom_tournament_game(event, site)
 }
-

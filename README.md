@@ -16,7 +16,7 @@
 
 ---
 
-Status: M1 developer-preview foundation accepted at qualified production checkpoint 5e71a0b; The current candidate adds native ChessBase and SCID reading, fresh SI4 directory output, and integrated reproducible comparisons. Real format conversion, inspection and logical verification are implemented in the shared native core and CLI; the GPUI desktop uses that core. Final platform qualification and release acceptance remain pending. See the [M1 product guide and qualification](docs/m1-product.md) for current evidence and limitations. Not a stable release.
+Status: M1 developer-preview foundation accepted at qualified production checkpoint 5e71a0b; The current candidate adds native ChessBase and SCID reading, fresh SI4 directory output, optional independently verified Brett CBH/2CBH/SI4 writing and integrated read/query/write comparisons. Real format conversion, inspection and logical verification are implemented in the shared native core and CLI; the GPUI desktop uses that core. Final platform qualification and release acceptance remain pending. See the [M1 product guide and qualification](docs/m1-product.md) for current evidence and limitations. Not a stable release.
 
 - [First preview capability and integrated comparison workbench](docs/first-preview.md)
 - [Architecture](docs/architecture.md)
