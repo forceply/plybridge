@@ -5,6 +5,7 @@ use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::component::*;
 use gpui_kit::*;
 use plybridge_conversion as core;
+mod preview_result;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -23,13 +24,7 @@ impl Games {
             1 => r.white.clone().unwrap_or_else(|| "?".into()),
             2 => r.black.clone().unwrap_or_else(|| "?".into()),
             3 => r.event.clone().unwrap_or_else(|| "?".into()),
-            4 => match r.result.as_str() {
-                "WhiteWin" => "1–0".into(),
-                "BlackWin" => "0–1".into(),
-                "Draw" => "½–½".into(),
-                "Unfinished" => "*".into(),
-                _ => r.result.clone(),
-            },
+            4 => preview_result::score_text(&r.result).0.into(),
             5 => r.plies.to_string(),
             _ => String::new(),
         }
@@ -44,9 +39,24 @@ impl TableDelegate for Games {
     }
     fn column(&self, column: usize, _: &App) -> Column {
         let name = ["Game", "White", "Black", "Event", "Result", "Plies"][column];
-        Column::new(name, name).width(px([64., 150., 150., 210., 105., 62.][column]
+        Column::new(name, name).width(px([72., 174., 174., 245., 144., 72.][column]
             * self.1.max(100) as f32
             / 100.))
+    }
+    fn render_th(
+        &mut self,
+        column: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        // The toolkit dark-theme default table header is #525252 on #141414.
+        // Use the normal high-contrast foreground in both themes. DataTable
+        // itself supplies the accessible ColumnHeader role and name.
+        div()
+            .w_full()
+            .font_semibold()
+            .text_color(cx.theme().foreground)
+            .child(["Game", "White", "Black", "Event", "Result", "Plies"][column])
     }
     fn render_td(
         &mut self,
@@ -58,6 +68,12 @@ impl TableDelegate for Games {
         self.cell(row, column)
     }
     fn cell_label(&self, row: usize, column: usize, _: &App) -> Option<SharedString> {
+        if column == 4 {
+            return self
+                .0
+                .get(row)
+                .map(|r| preview_result::score_text(&r.result).1.into());
+        }
         Some(self.cell(row, column).into())
     }
     fn cell_text(&self, row: usize, column: usize, _: &App) -> String {
@@ -94,6 +110,7 @@ struct Workspace {
     operation_focus: FocusHandle,
     restore_source_focus: bool,
     dark: bool,
+    show_details: bool,
 }
 impl Workspace {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -120,6 +137,7 @@ impl Workspace {
             operation_focus: cx.focus_handle(),
             restore_source_focus: false,
             dark,
+            show_details: false,
         };
         // Optional local source argument for opening files and reproducible runtime tests.
         let mut args = std::env::args_os().skip(1);
@@ -154,6 +172,7 @@ impl Workspace {
         self.benchmark_report = None;
         self.policy = core::Policy::Strict;
         self.cbtool = None;
+        self.show_details = false;
         self.table.update(cx, |t, cx| {
             t.delegate_mut().0.clear();
             t.refresh(cx);
@@ -369,46 +388,179 @@ impl Workspace {
     }
 }
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.busy();
+        let scale = self.scale as f32 / 100.;
+        let control_height = px(44. * scale);
         let source_label = self
             .source
             .as_ref()
-            .map_or("No source selected".into(), |p| p.display().to_string());
+            .map_or("No source selected".into(), |p| {
+                p.file_name()
+                    .unwrap_or(p.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            });
         let dest_label = self
             .destination
             .as_ref()
             .map_or("No destination selected".into(), |p| {
-                p.display().to_string()
+                p.file_name()
+                    .unwrap_or(p.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
             });
-        let source_info =
-            self.inspection
-                .as_ref()
-                .map_or("Format and driver not yet identified".into(), |i| {
-                    format!(
-                        "{}  •  {}  •  {} records",
-                        i.driver.id,
-                        i.driver.version,
-                        i.record_count
-                            .map_or("not counted".into(), |n| n.to_string())
+        let header = div()
+            .h_flex()
+            .flex_wrap()
+            .justify_between()
+            .items_center()
+            .gap_2()
+            .child(
+                Label::new("PlyBridge")
+                    .text_2xl()
+                    .line_height(rems(1.8))
+                    .font_semibold(),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .min_w_0()
+                    .max_w_full()
+                    .flex_wrap()
+                    .gap_2()
+                    .items_center()
+                    .child(Label::new(format!("Text size {}%", self.scale)))
+                    .child(
+                        Button::new("smaller")
+                            .label("Smaller text")
+                            .h(control_height)
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                this.set_scale(this.scale.saturating_sub(25), w, cx);
+                            })),
                     )
-                });
-        let destination_info =
-            self.inspection
-                .as_ref()
-                .map_or("Choose a source first".into(), |_| {
-                    let target = self.target.driver();
-                    format!(
-                        "Output: {}  •  {} {}",
-                        if target.format == core::Format::Scid4 {
-                            "SCID4 folder"
-                        } else {
-                            target.format.extension()
-                        },
-                        target.id,
-                        target.version
+                    .child(
+                        Button::new("larger")
+                            .label("Larger text")
+                            .h(control_height)
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                this.set_scale(this.scale + 25, w, cx);
+                            })),
                     )
-                });
+                    .child(
+                        Button::new("appearance")
+                            .label(if self.dark {
+                                "Light appearance"
+                            } else {
+                                "Dark appearance"
+                            })
+                            .h(control_height)
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                this.dark = !this.dark;
+                                Theme::change(
+                                    if this.dark {
+                                        ThemeMode::Dark
+                                    } else {
+                                        ThemeMode::Light
+                                    },
+                                    Some(w),
+                                    cx,
+                                );
+                                this.set_scale(this.scale, w, cx);
+                            })),
+                    ),
+            );
+        let source_button = Button::new("source")
+            .label("Open source…")
+            .large()
+            .h(control_height)
+            .track_focus(&self.source_focus)
+            .disabled(busy)
+            .on_click(cx.listener(|this, _, window, cx| {
+                let path = rfd::FileDialog::new()
+                    .set_title("PlyBridge — Open source")
+                    .set_parent(window)
+                    .add_filter(
+                        "Chess databases",
+                        &[
+                            "pgn", "pbyte", "cbh", "2cbh", "cbv", "cbz", "si3", "si4", "si5",
+                        ],
+                    )
+                    .pick_file();
+                this.source_focus.focus(window, cx);
+                if let Some(path) = path {
+                    this.restore_source_focus = true;
+                    this.select(path, window, cx);
+                }
+            }));
+        let root = div()
+            .id("conversion-workspace")
+            .v_flex()
+            .size_full()
+            .overflow_y_scroll()
+            .p_5()
+            .gap_3()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(header);
+        // A real empty/inspection/error state, not a disabled conversion form.
+        // The same named source action and focus handle survive state changes.
+        let Some(info) = &self.inspection else {
+            let mut welcome = div().v_flex().w_full().max_w(px(660. * scale))
+                .p_6().gap_4().rounded_lg().border_1().border_color(cx.theme().border)
+                .bg(cx.theme().muted)
+                .child(Label::new("Convert chess databases").text_2xl().line_height(rems(1.8)).font_semibold())
+                .child(Label::new("Choose a local database to inspect and convert."))
+                .child(source_button.primary().h(px(56. * scale)).w_full())
+                .child(Label::new("PGN · PlyByte · ChessBase · SCID").font_semibold())
+                .child(Label::new("Files stay on your device. Outputs are verified without replacing existing files."));
+            if self.source.is_some() {
+                welcome = welcome
+                    .child(Label::new(source_label).font_semibold())
+                    .child(
+                        LiveRegion::new("conversion-status", self.status.clone()).font_semibold(),
+                    );
+            }
+            if busy {
+                welcome = welcome.child(
+                    Button::new("cancel")
+                        .label("Cancel operation")
+                        .h(control_height)
+                        .track_focus(&self.operation_focus)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(c) = &this.cancel {
+                                c.cancel();
+                                this.status = "Cancellation requested…".into();
+                                cx.notify();
+                            }
+                        })),
+                );
+            }
+            return root
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h(px(360. * scale))
+                        .v_flex()
+                        .items_center()
+                        .justify_center()
+                        .child(welcome),
+                )
+                .into_any_element();
+        };
+        let source_info = match info.record_count {
+            Some(count) => format!("{} · {count} records", info.driver.id),
+            None => format!("{} · total not counted", info.driver.id),
+        };
+        let destination_info = format!(
+            "Output: {}",
+            match self.target {
+                core::Format::Pgn => "PGN",
+                core::Format::PlyByte => "PlyByte",
+                core::Format::Scid4 => "SCID4 folder",
+                _ => self.target.extension(),
+            }
+        );
         let can_loss = self.inspection.as_ref().is_some_and(|i| {
             i.driver.format.native_source()
                 || (i.driver.format == core::Format::PlyByte
@@ -418,40 +570,64 @@ impl Render for Workspace {
             .inspection
             .as_ref()
             .is_some_and(|i| i.driver.format.native_source());
-        let mut details = div()
+        let mut technical = div()
             .v_flex()
-            .gap_1()
+            .gap_2()
             .p_3()
             .rounded_md()
-            .bg(cx.theme().muted);
-        if let Some(i) = &self.inspection {
-            details = details.child(Label::new("Fidelity and format capabilities").font_semibold())
-                .child(Label::new("Only qualified representable fields are accepted. Unsupported records or fields are rejected."));
-            for (index, message) in i.driver.limitations.iter().chain(&i.warnings).enumerate() {
-                details = details.child(Label::new(message.clone()).id(("source-detail", index)));
-            }
-            let destination_driver = self.target.driver();
-            for (index, message) in destination_driver.limitations.iter().enumerate() {
-                details = details.child(
-                    Label::new(format!("Output: {message}")).id(("destination-detail", index)),
-                );
-            }
+            .bg(cx.theme().muted)
+            .child(Label::new("Fidelity and format capabilities").font_semibold())
+            .child(Label::new(format!(
+                "Source: {} {}",
+                info.driver.id, info.driver.version
+            )))
+            .child(Label::new(
+                self.source
+                    .as_ref()
+                    .map_or(String::new(), |p| p.display().to_string()),
+            ))
+            .child(Label::new(format!(
+                "Output driver: {} {}",
+                self.target.driver().id,
+                self.target.driver().version
+            )))
+            .child(Label::new(
+                self.destination
+                    .as_ref()
+                    .map_or(String::new(), |p| p.display().to_string()),
+            ));
+        for (index, message) in info.driver.limitations.iter().enumerate() {
+            technical = technical.child(Label::new(message.clone()).id(("source-detail", index)));
         }
+        for (index, message) in self.target.driver().limitations.iter().enumerate() {
+            technical = technical
+                .child(Label::new(format!("Output: {message}")).id(("destination-detail", index)));
+        }
+        let mut details = div().v_flex().gap_2();
         if let Some(r) = &self.receipt {
             if let Some(e) = &r.external_execution {
-                details = details.child(Label::new(format!(
+                technical = technical.child(Label::new(format!(
                     "Driver: {} · SHA-256 {}",
                     e.driver, e.executable_sha256
                 )));
             }
-            for (index, message) in r
-                .errors
-                .iter()
-                .chain(&r.warnings)
-                .chain(&r.losses.examples)
-                .enumerate()
-            {
-                details = details.child(Label::new(message.clone()).id(("receipt-detail", index)));
+            for (index, message) in r.errors.iter().enumerate() {
+                details = details.child(Label::new(message.clone()).id(("receipt-error", index)));
+            }
+            for (index, warning) in r.warnings.iter().enumerate() {
+                // Static plan notes are available in technical details. Any
+                // runtime warning (e.g. publication durability or residue)
+                // remains visible, even when the detail panel is closed.
+                if r.plan.warnings.contains(warning) {
+                    technical =
+                        technical.child(Label::new(warning.clone()).id(("plan-note", index)));
+                } else {
+                    details =
+                        details.child(Label::new(warning.clone()).id(("receipt-warning", index)));
+                }
+            }
+            for (index, example) in r.losses.examples.iter().enumerate() {
+                technical = technical.child(Label::new(example.clone()).id(("loss-detail", index)));
             }
             if let Some(residue) = &r.staging_residue {
                 details = details.child(Label::new(format!(
@@ -498,29 +674,40 @@ impl Render for Workspace {
                 if let Some(bytes) = lane.trials.first().and_then(|t| t.output_bytes) {
                     measurement.push_str(&format!(" · {:.2} MiB output", bytes as f64 / 1048576.));
                 }
-                details = details.child(
-                    Label::new(format!(
-                        "{} · {} · {}{}",
-                        lane.driver,
-                        match lane.status {
-                            core::BenchmarkStatus::Valid => "Verified",
-                            core::BenchmarkStatus::Scoped => "Verified projection",
-                            core::BenchmarkStatus::Invalid => "Not equivalent / failed",
-                            core::BenchmarkStatus::Unavailable => "Unavailable",
-                        },
-                        measurement,
-                        lane.reason
-                            .as_ref()
-                            .map(|s| format!(" — {s}"))
-                            .unwrap_or_default()
-                    ))
-                    .id(("benchmark-lane", index)),
-                );
+                let status = match lane.status {
+                    core::BenchmarkStatus::Valid => "Verified",
+                    core::BenchmarkStatus::Scoped => "Verified projection",
+                    core::BenchmarkStatus::Invalid => "Not equivalent / failed",
+                    core::BenchmarkStatus::Unavailable => "Unavailable",
+                };
+                let mut lane_card = div()
+                    .v_flex()
+                    .gap_1()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        Label::new(lane.driver.clone())
+                            .font_semibold()
+                            .id(("benchmark-lane", index)),
+                    )
+                    .child(Label::new(format!("{status} · {measurement}")));
+                if let Some(reason) = &lane.reason {
+                    lane_card =
+                        lane_card.child(Label::new(reason.clone()).id(("lane-reason", index)));
+                }
+                details = details.child(lane_card);
             }
         }
         if let Some(r) = &self.receipt {
             details = details.child(Label::new(format!(
-                "Verified conversion + reopen: {:.3} s · {} records",
+                "{}: {:.3} s · {} records",
+                match (r.outcome, r.verification.as_ref().is_some_and(|v| v.equal)) {
+                    (core::Outcome::Completed, true) => "Verified conversion",
+                    (_, true) => "Staged output verified; publication not completed",
+                    _ => "Conversion not verified",
+                },
                 r.elapsed_ms as f64 / 1000.,
                 r.written_records
             )));
@@ -537,6 +724,7 @@ impl Render for Workspace {
             actions = actions.child(
                 Button::new("cancel")
                     .label("Cancel operation")
+                    .h(control_height)
                     .track_focus(&self.operation_focus)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(c) = &this.cancel {
@@ -550,6 +738,8 @@ impl Render for Workspace {
             actions = actions.child(
                 Button::new("convert")
                     .label("Start conversion")
+                    .large()
+                    .h(control_height)
                     .track_focus(&self.operation_focus)
                     .primary()
                     .disabled(self.inspection.is_none() || self.destination.is_none())
@@ -560,6 +750,7 @@ impl Render for Workspace {
             actions = actions.child(
                 Button::new("benchmark")
                     .label("Benchmark read")
+                    .h(control_height)
                     .disabled(self.inspection.is_none())
                     .on_click(
                         cx.listener(|this, _, window, cx| this.start_benchmark(None, window, cx)),
@@ -581,22 +772,26 @@ impl Render for Workspace {
                 _ => None,
             };
             if let Some((backend, label)) = choice {
-                actions = actions.child(Button::new("compare-external").label(label).on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .set_title(format!("Select trusted installed {}", backend.label()))
-                            .pick_file()
-                        {
-                            this.start_benchmark(Some((backend, path)), window, cx);
-                        }
-                    }),
-                ));
+                actions = actions.child(
+                    Button::new("compare-external")
+                        .label(label)
+                        .h(control_height)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .set_title(format!("Select trusted installed {}", backend.label()))
+                                .pick_file()
+                            {
+                                this.start_benchmark(Some((backend, path)), window, cx);
+                            }
+                        })),
+                );
             }
         }
         if self.receipt.is_some() && !busy {
             actions = actions.child(
                 Button::new("receipt")
                     .label("Export receipt")
+                    .h(control_height)
                     .track_focus(&self.receipt_focus)
                     .on_click(cx.listener(|this, _, window, cx| {
                         let path = rfd::FileDialog::new()
@@ -617,77 +812,274 @@ impl Render for Workspace {
                     })),
             );
         }
-        div().id("conversion-workspace").v_flex().size_full().overflow_y_scroll().p_5().gap_3().bg(cx.theme().background).text_color(cx.theme().foreground)
-            .child(div().h_flex().flex_wrap().justify_between().items_center()
-                .child(div().text_2xl().font_semibold().child("PlyBridge"))
-                .child(div().h_flex().flex_wrap().gap_2().items_center()
-                    .child(Label::new(format!("Text size {}%", self.scale)))
-                    .child(Button::new("smaller").label("Smaller text").on_click(cx.listener(|this, _, w, cx| { this.set_scale(this.scale.saturating_sub(25), w, cx); })))
-                    .child(Button::new("larger").label("Larger text").on_click(cx.listener(|this, _, w, cx| { this.set_scale(this.scale + 25, w, cx); })))
-                    .child(Button::new("appearance").label(if self.dark { "Light appearance" } else { "Dark appearance" }).on_click(cx.listener(|this, _, w, cx| {
-                        this.dark = !this.dark;
-                        Theme::change(if this.dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(w), cx);
-                        this.set_scale(this.scale, w, cx);
-                    })))))
-
-            .child(Label::new("Convert chess databases locally • Verify before publishing"))
-            .child(div().v_flex().gap_1()
-                .child(div().h_flex().gap_3().items_center().child(Label::new("1. Source").font_semibold()).child(Button::new("source").label("Open source…").track_focus(&self.source_focus).disabled(busy).on_click(cx.listener(|this, _, window, cx| {
-                    let path = rfd::FileDialog::new().set_title("PlyBridge — Open source").set_parent(window).add_filter("Chess databases", &["pgn", "pbyte", "cbh", "2cbh", "cbv", "cbz", "si3", "si4", "si5"]).pick_file();
-                    this.source_focus.focus(window, cx);
-                    if let Some(path) = path { this.restore_source_focus = true; this.select(path, window, cx); }
-                }))))
-                .child(Label::new(source_label)).child(Label::new(source_info)))
-            .child(div().flex_1().min_h(px(180. * self.scale as f32 / 100.)).child(DataTable::new(&self.table).with_size(gpui_kit::component::Size::Size(px(32. * self.scale as f32 / 100.))).accessibility_label("Source game preview").stripe(true)))
-            .child(div().v_flex().gap_1()
-                .child(div().h_flex().gap_3().items_center().child(Label::new("2. Destination").font_semibold()).child(Button::new("destination").label("Choose destination…").track_focus(&self.destination_focus).disabled(busy || self.inspection.is_none()).on_click(cx.listener(|this, _, window, cx| {
-                    if this.inspection.is_some() {
-                        let path = if this.target==core::Format::Scid4 {
-                            rfd::FileDialog::new().set_title("PlyBridge — Choose a new SCID database folder name").set_parent(window).add_filter("New SCID folder",&["scid4"]).set_file_name("converted.scid4").save_file()
+        let border = cx.theme().border;
+        let card = || {
+            div()
+                .v_flex()
+                .gap_2()
+                .p_4()
+                .rounded_lg()
+                .border_1()
+                .border_color(border)
+        };
+        let mut source_card = card()
+            .child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        Label::new("1. Source")
+                            .text_xl()
+                            .line_height(rems(1.6))
+                            .font_semibold(),
+                    )
+                    .child(source_button),
+            )
+            .child(Label::new(source_label).font_semibold())
+            .child(Label::new(source_info));
+        if let Some(parent) = self.source.as_ref().and_then(|p| p.parent()) {
+            source_card = source_card.child(Label::new(parent.display().to_string()).min_w_0());
+        }
+        for (index, warning) in info.warnings.iter().enumerate() {
+            source_card =
+                source_card.child(Label::new(warning.clone()).id(("source-warning", index)));
+        }
+        let source_format = info.driver.format;
+        let mut formats = div().h_flex().flex_wrap().gap_2();
+        for (format, label, id) in [
+            (core::Format::Pgn, "PGN", "output-pgn"),
+            (core::Format::PlyByte, "PlyByte", "output-pbyte"),
+            (core::Format::Scid4, "SCID folder", "output-scid4"),
+        ] {
+            if format == source_format || !format.writable() {
+                continue;
+            }
+            formats = formats.child(
+                Button::new(id)
+                    .label(label)
+                    .h(control_height)
+                    .toggled(self.target == format)
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.target != format {
+                            this.target = format;
+                            this.destination = None;
+                            this.policy = core::Policy::Strict;
+                            this.cbtool = None;
+                            // The previous receipt/verification belongs to the old route.
+                            this.receipt = None;
+                            this.status =
+                                "Output format selected. Choose a new destination.".into();
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        let mut destination_card = card()
+            .child(
+                Label::new("2. Destination")
+                    .text_xl()
+                    .line_height(rems(1.6))
+                    .font_semibold(),
+            )
+            .child(formats)
+            .child(Label::new(destination_info).font_semibold())
+            .child(
+                Button::new("destination")
+                    .label("Choose destination…")
+                    .h(control_height)
+                    .track_focus(&self.destination_focus)
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let path = if this.target == core::Format::Scid4 {
+                            rfd::FileDialog::new()
+                                .set_title("PlyBridge — Choose a new SCID database folder name")
+                                .set_parent(window)
+                                .add_filter("New SCID folder", &["scid4"])
+                                .set_file_name("converted.scid4")
+                                .save_file()
                         } else {
-                            let ext=this.target.extension();
-                            rfd::FileDialog::new().set_title("PlyBridge — Choose destination").set_parent(window).add_filter(ext, &[ext]).set_file_name(format!("converted.{ext}")).save_file()
+                            let ext = this.target.extension();
+                            rfd::FileDialog::new()
+                                .set_title("PlyBridge — Choose destination")
+                                .set_parent(window)
+                                .add_filter(ext, &[ext])
+                                .set_file_name(format!("converted.{ext}"))
+                                .save_file()
                         };
                         this.destination_focus.focus(window, cx);
                         if let Some(path) = path {
                             this.destination = Some(path);
-                            this.status = match this.preflight() { Ok(_) => "Path preflight passed. Existing files will not be replaced.".into(), Err(e) => format!("Preflight: {e}") };
+                            this.receipt = None;
+                            this.status = match this.preflight() {
+                                Ok(_) => {
+                                    "Path preflight passed. Existing files will not be replaced."
+                                        .into()
+                                }
+                                Err(e) => format!("Preflight: {e}"),
+                            };
                             cx.notify();
                         }
-                    }
-                }))))
-                .child(if let Some(i)=&self.inspection {
-                    let source_format=i.driver.format;
-                    div().h_flex().gap_2().flex_wrap()
-                        .child(Button::new("output-pgn").label("PGN").disabled(busy||self.target==core::Format::Pgn||source_format==core::Format::Pgn).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::Pgn;this.destination=None;this.policy=core::Policy::Strict;this.cbtool=None;cx.notify();})))
-                        .child(Button::new("output-pbyte").label("PlyByte").disabled(busy||self.target==core::Format::PlyByte||source_format==core::Format::PlyByte).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::PlyByte;this.destination=None;this.policy=core::Policy::Strict;this.cbtool=None;cx.notify();})))
-                        .child(Button::new("output-scid4").label("SCID folder").disabled(busy||self.target==core::Format::Scid4||source_format==core::Format::Scid4||!core::Format::Scid4.writable()).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::Scid4;this.destination=None;this.policy=core::Policy::Strict;this.cbtool=None;cx.notify();})))
-                } else {div()})
-                .child(if self.inspection.as_ref().is_some_and(|i| matches!(i.driver.format, core::Format::ChessBase | core::Format::ChessBase2)) && self.target == core::Format::Pgn {
-                    div().v_flex().gap_1()
-                        .child(Label::new(if self.cbtool.is_some() {"Driver: independent CBTool (verified PGN projection)"} else {"Driver: native CBVault"}))
-                        .child(div().h_flex().flex_wrap().gap_2()
-                            .child(Button::new("native-conversion-driver").label("Use native CBVault").disabled(busy || self.cbtool.is_none()).on_click(cx.listener(|this,_,_,cx| { this.cbtool = None; this.status = "Native CBVault selected.".into(); cx.notify(); })))
-                            .child(Button::new("cbtool-conversion-driver").label("Choose installed CBTool…").disabled(busy).on_click(cx.listener(|this,_,window,cx| {
-                                if let Some(path) = rfd::FileDialog::new().set_title("Select trusted installed CBTool").set_parent(window).pick_file() {
-                                    this.cbtool = Some(path);
-                                    this.status = "Independent CBTool selected. Authorize projection before starting.".into();
-                                    cx.notify();
-                                }
-                            }))))
-                } else { div() })
-                .child(Label::new(dest_label)).child(Label::new(destination_info))
-                .child(Label::new(match self.policy { core::Policy::Strict=>"Fidelity: Strict",core::Policy::DropEntityIds=>"Fidelity: Allow native entity ID loss",core::Policy::NativeProjection=>"Fidelity: Native playable projection; inactive slots and unsupported metadata may be omitted.",core::Policy::Scid4PortableProjection=>"Fidelity: SCID portable projection; native-only metadata/IDs and excluded slots are counted." }))
-                .child(div().h_flex().child(Button::new("policy").label(if self.policy == core::Policy::Strict { if self.target==core::Format::Scid4 {"Allow SCID portable projection"} else if native_source {"Authorize native projection"} else {"Authorize entity ID loss"} } else { "Restore strict policy" }).disabled(busy || !can_loss).on_click(cx.listener(|this, _, _, cx| {
-                    this.policy = if this.policy == core::Policy::Strict { if this.target==core::Format::Scid4 {core::Policy::Scid4PortableProjection} else if this.inspection.as_ref().is_some_and(|i|i.driver.format.native_source()) {core::Policy::NativeProjection} else {core::Policy::DropEntityIds} } else { core::Policy::Strict };
-                    cx.notify();
-                })))))
-            .child(div().v_flex().gap_2().p_3().rounded_md().border_1().border_color(cx.theme().border)
-                .child(Label::new("3. Conversion and verification").font_semibold())
+                    })),
+            )
+            .child(Label::new(dest_label).font_semibold());
+        if let Some(parent) = self.destination.as_ref().and_then(|p| p.parent()) {
+            destination_card =
+                destination_card.child(Label::new(parent.display().to_string()).min_w_0());
+        }
+        if matches!(
+            source_format,
+            core::Format::ChessBase | core::Format::ChessBase2
+        ) && self.target == core::Format::Pgn
+        {
+            destination_card = destination_card
+                .child(Label::new(if self.cbtool.is_some() {"Driver: independent CBTool (verified PGN projection)"} else {"Driver: native CBVault"}))
+                .child(div().h_flex().flex_wrap().gap_2()
+                    .child(Button::new("native-conversion-driver").label("Use native CBVault").h(control_height).disabled(busy || self.cbtool.is_none()).on_click(cx.listener(|this,_,_,cx| {
+                        this.cbtool = None; this.receipt = None; this.status = "Native CBVault selected.".into(); cx.notify();
+                    })))
+                    .child(Button::new("cbtool-conversion-driver").label("Choose installed CBTool…").h(control_height).disabled(busy).on_click(cx.listener(|this,_,window,cx| {
+                        if let Some(path) = rfd::FileDialog::new().set_title("Select trusted installed CBTool").set_parent(window).pick_file() {
+                            this.cbtool = Some(path);
+                            this.receipt = None;
+                            this.status = "Independent CBTool selected. Authorize projection before starting.".into();
+                            cx.notify();
+                        }
+                    }))));
+        }
+        destination_card = destination_card.child(Label::new(match self.policy {
+            core::Policy::Strict => "Fidelity: Strict",
+            core::Policy::DropEntityIds => "Fidelity: Allow native entity ID loss",
+            core::Policy::NativeProjection => "Fidelity: Native playable projection; inactive slots and unsupported metadata may be omitted.",
+            core::Policy::Scid4PortableProjection => "Fidelity: SCID portable projection; native-only metadata/IDs and excluded slots are counted.",
+        }));
+        if can_loss {
+            destination_card = destination_card.child(
+                Button::new("policy")
+                    .label(if self.policy == core::Policy::Strict {
+                        if self.target == core::Format::Scid4 {
+                            "Allow SCID portable projection"
+                        } else if native_source {
+                            "Authorize native projection"
+                        } else {
+                            "Authorize entity ID loss"
+                        }
+                    } else {
+                        "Restore strict policy"
+                    })
+                    .h(control_height)
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.policy = if this.policy == core::Policy::Strict {
+                            if this.target == core::Format::Scid4 {
+                                core::Policy::Scid4PortableProjection
+                            } else if this
+                                .inspection
+                                .as_ref()
+                                .is_some_and(|i| i.driver.format.native_source())
+                            {
+                                core::Policy::NativeProjection
+                            } else {
+                                core::Policy::DropEntityIds
+                            }
+                        } else {
+                            core::Policy::Strict
+                        };
+                        this.receipt = None;
+                        this.status = "Fidelity policy updated.".into();
+                        cx.notify();
+                    })),
+            );
+            if self.policy == core::Policy::Strict {
+                destination_card = destination_card.child(Label::new("Unsupported fields are rejected unless an available projection is explicitly authorized."));
+            }
+        }
+        let route = if window.viewport_size().width >= px(980. * scale) {
+            div()
+                .h_flex()
+                .gap_3()
+                .items_start()
+                .child(source_card.flex_1().min_w_0())
+                .child(destination_card.flex_1().min_w_0())
+        } else {
+            div()
+                .v_flex()
+                .gap_3()
+                .child(source_card.w_full())
+                .child(destination_card.w_full())
+        };
+        let mut content = root.child(route).child(
+            card()
+                .bg(cx.theme().muted)
+                .child(
+                    Label::new("3. Conversion and verification")
+                        .text_xl()
+                        .line_height(rems(1.6))
+                        .font_semibold(),
+                )
                 .child(actions)
-                .child(LiveRegion::new("conversion-status", self.status.clone()).font_semibold()))
-            .child(details)
-            .into_any_element()
+                .child(LiveRegion::new("conversion-status", self.status.clone()).font_semibold()),
+        );
+        if self.receipt.is_some() || self.benchmark_report.is_some() {
+            content = content.child(
+                card()
+                    .child(
+                        Label::new("Results")
+                            .text_xl()
+                            .line_height(rems(1.6))
+                            .font_semibold(),
+                    )
+                    .child(details),
+            );
+        }
+        let shown = info.preview.len();
+        let preview_title = if info.preview_complete {
+            format!("Game preview · {shown} records")
+        } else {
+            format!("Game preview · first {shown} records")
+        };
+        let mut preview = card().child(
+            Label::new(preview_title)
+                .text_xl()
+                .line_height(rems(1.6))
+                .font_semibold(),
+        );
+        if shown == 0 {
+            preview = preview.child(Label::new("No playable records in the inspected preview."));
+        } else {
+            // Fit the actual preview rows, up to eight; the native table keeps
+            // its own scrolling for larger previews and at enlarged text.
+            let height = px((46. + shown.min(8) as f32 * 38.) * scale);
+            preview = preview.child(
+                div().h(height).w_full().child(
+                    DataTable::new(&self.table)
+                        .with_size(gpui_kit::component::Size::Size(px(38. * scale)))
+                        .accessibility_label("Source game preview")
+                        .stripe(true),
+                ),
+            );
+        }
+        content = content.child(
+            Button::new("technical-details")
+                .label(if self.show_details {
+                    "Hide technical details"
+                } else {
+                    "Show technical details"
+                })
+                .h(control_height)
+                .aria_expanded(self.show_details)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_details = !this.show_details;
+                    cx.notify();
+                })),
+        );
+        if self.show_details {
+            content = content.child(technical);
+        }
+        content.child(preview).into_any_element()
     }
 }
 fn main() {

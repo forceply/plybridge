@@ -143,7 +143,10 @@ try:
         main_window = wait(lambda: windows("^PlyBridge.*Convert$"), "No GPUI window")[0]
         xdo("windowsize", main_window, 1160, 820)
         xdo("windowfocus", "--sync", main_window)
-        wait(lambda: has("Open source…") and has("Choose destination…") and has("Format and driver not yet identified"), "Initial source/destination workspace controls missing")
+        wait(lambda: has("Open source…") and has("Convert chess databases") and has("Files stay on your device."), "Initial source-first workspace missing")
+        assert not has("Choose destination…") and not has("Start conversion") and not has("Source game preview"), "Inactive conversion controls in welcome state"
+        checks["empty_source_first"] = True
+        screenshot("desktop-welcome.png")
         baseline_windows = set(windows(".*"))
         # A real open dialog is cancelled, then reopened using keyboard traversal.
         press("Open source…")
@@ -155,6 +158,17 @@ try:
         wait(lambda: has("Alice Example"), "Real source preview missing")
         wait(lambda: "Open source…" in focused(), "Focus not restored after inspection")
         checks["source_dialog_focus"] = True
+        wait(lambda: has("Choose destination…") and has("Output: PlyByte") and has("Fidelity: Strict"), "Inspected route missing")
+        wait(lambda: has("White wins, 1–0") and has("Draw, ½–½") and has("Unfinished"), "Accessible score labels missing")
+        assert not has("Value(WhiteWin)") and not has("Value(Draw)"), "Internal score representation leaked into preview"
+        checks["accessible_preview_results"] = True
+        assert not has("Fidelity and format capabilities"), "Technical details open by default"
+        screenshot("desktop-inspected.png")
+        press("Show technical details")
+        wait(lambda: has("Fidelity and format capabilities"), "Full format capabilities inaccessible")
+        press("Hide technical details")
+        wait(lambda: not has("Fidelity and format capabilities"), "Technical details not collapsed")
+        checks["technical_disclosure"] = True
         press("Choose destination…")
         dialog("Choose destination", native)
         wait(lambda: has("Path preflight passed"), "Destination preflight missing")
@@ -211,12 +225,27 @@ try:
             press("Larger text")
             wait(lambda: has(f"Text size {percent}%"), f"No {percent}% text state")
         screenshot("desktop-dark-200.png")
+        # Verify named route controls remain keyboard reachable when cards
+        # stack at enlarged text; a screenshot alone is not accessibility proof.
+        navigate("Open source…")
+        assert "Open source…" in focused()
+        navigate("Choose destination…")
+        assert "Choose destination…" in focused()
+        navigate("Show technical details")
+        assert "Show technical details" in focused()
         checks["text_200"] = True
         for percent in (175, 150, 125, 100):
             press("Smaller text")
             wait(lambda: has(f"Text size {percent}%"), f"No {percent}% text state")
         press("Light appearance")
         wait(lambda: has("Dark appearance"), "Light appearance state missing")
+        xdo("windowsize", main_window, 760, 820)
+        navigate("Open source…")
+        screenshot("desktop-narrow.png")
+        navigate("Choose destination…")
+        assert "Choose destination…" in focused()
+        xdo("windowsize", main_window, 1160, 820)
+        checks["narrow_route_focus"] = True
         # Cancellation of actual native conversion; fixture is intentionally large enough to observe progress.
         long_source = directory / "cancel-source.pgn"
         cancelled = directory / "cancelled.pbyte"
