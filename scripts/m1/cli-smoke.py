@@ -64,3 +64,24 @@ with tempfile.TemporaryDirectory() as temp:
     assert denied.returncode != 0 and not (directory / "must-not-exist.pbyte").exists()
     native_reports.append({"strict_chessbase_projection_refused":True})
     (out / "cli-native-formats.json").write_text(json.dumps(native_reports,indent=2)+"\n")
+
+
+# Publish the complete three-file family, then verify via folder and index.
+with tempfile.TemporaryDirectory() as temp:
+    directory = Path(temp)
+    source = directory / "portable.pgn"
+    source.write_text('[Event "Synthetic SI4 smoke"]\n[Site "Lab"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 $1 {Center} (1. d4 d5) e5 1-0\n', encoding="utf-8")
+    original = source.read_bytes()
+    dest = directory / "published.scid4"
+    result = run("convert", source, dest)
+    assert result["outcome"] == "completed" and result["written_records"] == 1
+    assert {p.name for p in dest.iterdir()} == {"database.si4", "database.sg4", "database.sn4"}
+    by_folder = run("verify", source, dest)
+    by_index = run("verify", source, dest / "database.si4")
+    assert by_folder["equal"] and by_index["equal"]
+    assert source.read_bytes() == original
+    denied = subprocess.run([str(binary), "--json", "convert", str(source), str(dest)], capture_output=True, text=True)
+    assert denied.returncode != 0 and run("verify", source, dest)["equal"]
+    result["plan"]["source"] = source.name
+    result["plan"]["destination"] = dest.name
+    (out / "cli-scid4-family.json").write_text(json.dumps({"conversion": result, "verify_folder": by_folder, "verify_index": by_index, "existing_refused": True}, indent=2) + "\n")

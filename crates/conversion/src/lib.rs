@@ -1,9 +1,11 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+// The Windows no-replace directory commit has a single, audited FFI boundary.
 //! Local conversion orchestration over native records. No chess model of our own.
 pub use plybyte::Cancel;
 mod benchmark;
 mod native_sources;
 mod reference_benchmark;
+mod si4_output;
 pub use benchmark::{
     BenchmarkReport, BenchmarkStatus, DriverAdmission, benchmark_read, driver_registry,
 };
@@ -98,9 +100,18 @@ impl Format {
     }
     pub fn writable(self) -> bool {
         matches!(self, Self::Pgn | Self::PlyByte)
+            || (self == Self::Scid4 && si4_output::available())
     }
     pub fn native_source(self) -> bool {
-        !self.writable()
+        matches!(
+            self,
+            Self::ChessBase
+                | Self::ChessBase2
+                | Self::ChessBaseArchive
+                | Self::Scid3
+                | Self::Scid4
+                | Self::Scid5
+        )
     }
     pub fn driver(self) -> Driver {
         let mut capabilities = vec![
@@ -128,7 +139,8 @@ impl Format {
             }
             Self::ChessBase | Self::ChessBase2 => vec!["Native read-only ChessBase game family; select the header and retain all companions.".into(), "Projection cannot represent every native metadata/annotation fact. Explicit consent required; corrupt playable records fail.".into()],
             Self::ChessBaseArchive => vec!["Read-only single-family CBV/CBZ, unencrypted only. 64 MiB per member and 512 MiB total decompressed bound; larger archives require external extraction.".into(), "Explicit projection consent required; no native asset or proprietary metadata round-trip claim.".into()],
-            Self::Scid3 | Self::Scid4 | Self::Scid5 => vec!["Read-only native SCID game family; UTF-8 names, active records only. Deleted slots are counted and require explicit consent to omit.".into()],
+            Self::Scid3 | Self::Scid5 => vec!["Read-only native SCID game family; UTF-8 names, active records only. Deleted slots are counted and require explicit consent to omit.".into()],
+            Self::Scid4 => vec!["Native SCID read; active records only, UTF-8 names. Fresh output is a new directory containing database.si4, database.sg4 and database.sn4.".into(), "Strict portable authored facts only; explicit SCID portable projection counts native-only facts/IDs and excluded slots. Other unsupported fields or variants are refused.".into(), "SCID4 format limits: fewer than 16,777,215 games, game-body offset below 4 GiB; no 10M scale claim. Whole-family no-replace publication requires a supported filesystem.".into()],
         };
         Driver {
             format: self,
@@ -186,6 +198,9 @@ pub enum Policy {
     /// Explicitly consent to the documented native-source projection and omitted
     /// inactive/nonplayable slots. For PGN also drops native-only attributes/IDs.
     NativeProjection,
+    /// Explicitly authorize the fresh SI4 writer's portable source projection;
+    /// source-native attributes, IDs and inactive/nonplayable slots counted.
+    Scid4PortableProjection,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Preview {
@@ -282,9 +297,11 @@ pub fn destination_format(path: &Path) -> Result<Format> {
         Ok(Format::Pgn)
     } else if ext.eq_ignore_ascii_case("pbyte") {
         Ok(Format::PlyByte)
+    } else if ext.eq_ignore_ascii_case("scid4") {
+        Ok(Format::Scid4)
     } else {
         Err(fail(
-            "Select .pgn or .pbyte, or specify the destination format explicitly",
+            "Select .pgn, .pbyte, or a new .scid4 folder; or specify the destination format explicitly",
         ))
     }
 }
@@ -293,7 +310,9 @@ pub fn destination_format(path: &Path) -> Result<Format> {
 /// tables, and record content. Text is a PGN candidate validated by the parser.
 pub fn detect(path: &Path) -> Result<Format> {
     if !path.metadata()?.is_file() {
-        return Err(fail("Source must be a regular file"));
+        return Err(fail(
+            "Source must be a regular file; for a SCID folder select database.si4",
+        ));
     }
     let ext = path
         .extension()
@@ -311,6 +330,11 @@ pub fn detect(path: &Path) -> Result<Format> {
     };
     if let Some(format) = native {
         return Ok(format);
+    }
+    if ext == "scid4" {
+        return Err(fail(
+            "A .scid4 output is a folder; select its database.si4 index",
+        ));
     }
     if matches!(ext.as_str(), "plybyte" | "pb") {
         return Err(fail(
@@ -494,10 +518,20 @@ pub fn plan(
 ) -> Result<Plan> {
     if source_format == destination_format || !destination_format.writable() {
         return Err(fail(
-            "Choose a different writable destination (.pgn or .pbyte).",
+            "Choose a different writable destination (.pgn, .pbyte or a fresh SCID4 folder).",
         ));
     }
     validate_policy(source_format, destination_format, policy)?;
+    if destination_format == Format::Scid4
+        && destination
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("si4"))
+    {
+        return Err(fail(
+            "SI4 output is a new folder, not an individual .si4 index. Choose a folder name or .scid4 suffix.",
+        ));
+    }
     let source = source.canonicalize()?;
     if !source.is_file() {
         return Err(fail("Source must be a regular file"));
@@ -536,16 +570,25 @@ fn validate_policy(source: Format, target: Format, policy: Policy) -> Result<()>
     if policy == Policy::DropEntityIds && target != Format::Pgn {
         return Err(fail("Entity ID loss consent is only valid for PGN output"));
     }
-    if policy == Policy::NativeProjection && !source.native_source() {
+    if policy == Policy::Scid4PortableProjection
+        && (target != Format::Scid4 || !(source.native_source() || source == Format::PlyByte))
+    {
         return Err(fail(
-            "Native projection consent applies only to ChessBase/SCID sources.",
+            "SCID portable projection is valid only for a fresh SI4 destination from native record sources.",
+        ));
+    }
+    if policy == Policy::NativeProjection && (!source.native_source() || target == Format::Scid4) {
+        return Err(fail(
+            "Native projection consent applies only to ChessBase/SCID source routes other than fresh SI4; for SI4 use explicit SCID portable projection.",
         ));
     }
     if matches!(
         source,
         Format::ChessBase | Format::ChessBase2 | Format::ChessBaseArchive
-    ) && policy != Policy::NativeProjection
-    {
+    ) && !matches!(
+        policy,
+        Policy::NativeProjection | Policy::Scid4PortableProjection
+    ) {
         return Err(fail(
             "ChessBase has incomplete native metadata coverage; authorize the explicit native projection or choose another source.",
         ));
@@ -553,7 +596,11 @@ fn validate_policy(source: Format, target: Format, policy: Policy) -> Result<()>
     Ok(())
 }
 fn validate_coverage(c: &SourceCoverage, policy: Policy) -> Result<()> {
-    if policy != Policy::NativeProjection && c.requires_projection_consent() {
+    if !matches!(
+        policy,
+        Policy::NativeProjection | Policy::Scid4PortableProjection
+    ) && c.requires_projection_consent()
+    {
         return Err(fail(
             "Source contains non-represented coverage or inactive/nonplayable slots; explicit native projection consent is required.",
         ));
@@ -756,10 +803,20 @@ pub fn verify(
     let mut losses = Losses::default();
     let mut coverage = SourceCoverage::default();
     visit_accounted(source, source_format, cancel, &mut coverage, |mut r| {
-        project(&mut r, destination_format, policy, &mut losses, a.count + 1)?;
+        if destination_format == Format::Scid4 {
+            si4_output::prepare_source(&mut r, policy, &mut losses, a.count + 1)?;
+        } else {
+            project(&mut r, destination_format, policy, &mut losses, a.count + 1)?;
+        }
         a.add(&r)
     })?;
     validate_coverage(&coverage, policy)?;
+    if destination_format == Format::Scid4 {
+        let b = si4_output::destination_digest(destination, cancel, |_| {})?;
+        let mut v = comparison(a, b, policy, losses, coverage);
+        v.digest_schema = si4_output::DIGEST_SCHEMA.into();
+        return Ok(v);
+    }
     let mut b = Logical::new();
     visit(destination, destination_format, cancel, |r| b.add(&r))?;
     Ok(comparison(a, b, policy, losses, coverage))
@@ -822,6 +879,20 @@ fn execute_inner(
         p.destination_driver.format.extension()
     ));
     let result = (|| -> Result<()> {
+        if p.destination_driver.format == Format::Scid4 {
+            progress(Progress {
+                phase: Phase::Writing,
+                records: 0,
+            });
+            let a = si4_output::stage_family(&p, &staged, receipt, cancel, progress)?;
+            si4_output::verify_stage(&p, &staged, a, receipt, cancel, progress)?;
+            progress(Progress {
+                phase: Phase::Finalizing,
+                records: receipt.written_records,
+            });
+            cancel.check()?;
+            return si4_output::publish(&staged, &p.destination, receipt);
+        }
         let mut a = Logical::new();
         let src = p.source_driver.format;
         let dst = p.destination_driver.format;

@@ -82,6 +82,9 @@ enum Command {
         /// Permit documented native source projection, inactive slot omission and PGN attribute loss.
         #[arg(long, conflicts_with = "allow_entity_id_loss")]
         allow_native_projection: bool,
+        /// Explicitly authorize a fresh SCID4 folder's portable projection of native-only fields/IDs.
+        #[arg(long, conflicts_with_all=["allow_entity_id_loss","allow_native_projection"])]
+        allow_scid4_projection: bool,
         /// Save a versioned receipt to a new file.
         #[arg(long)]
         receipt: Option<PathBuf>,
@@ -99,6 +102,9 @@ enum Command {
         /// Permit documented native source projection, inactive slot omission and PGN attribute loss.
         #[arg(long, conflicts_with = "allow_entity_id_loss")]
         allow_native_projection: bool,
+        /// Explicitly authorize a fresh SCID4 folder's portable projection of native-only fields/IDs.
+        #[arg(long, conflicts_with_all=["allow_entity_id_loss","allow_native_projection"])]
+        allow_scid4_projection: bool,
     },
 }
 fn format(path: &std::path::Path, hint: Option<FileFormat>) -> core::Result<Format> {
@@ -108,8 +114,10 @@ fn output_format(path: &std::path::Path, hint: Option<FileFormat>) -> core::Resu
     hint.map(Into::into)
         .map_or_else(|| core::destination_format(path), Ok)
 }
-fn policy(allow: bool, projection: bool) -> Policy {
-    if projection {
+fn policy(allow: bool, projection: bool, scid4: bool) -> Policy {
+    if scid4 {
+        Policy::Scid4PortableProjection
+    } else if projection {
         Policy::NativeProjection
     } else if allow {
         Policy::DropEntityIds
@@ -245,6 +253,7 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             destination_format,
             allow_entity_id_loss,
             allow_native_projection,
+            allow_scid4_projection,
             receipt,
         } => {
             let plan = core::plan(
@@ -252,7 +261,11 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                 format(&source, source_format)?,
                 &destination,
                 output_format(&destination, destination_format)?,
-                policy(allow_entity_id_loss, allow_native_projection),
+                policy(
+                    allow_entity_id_loss,
+                    allow_native_projection,
+                    allow_scid4_projection,
+                ),
             )?;
             let mut last = None;
             let result = core::execute(plan, cancel, |p: Progress| {
@@ -294,13 +307,26 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             destination_format,
             allow_entity_id_loss,
             allow_native_projection,
+            allow_scid4_projection,
         } => {
+            let target = if destination_format.is_none()
+                && destination.is_dir()
+                && destination.join("database.si4").is_file()
+            {
+                Format::Scid4
+            } else {
+                format(&destination, destination_format)?
+            };
             let result = core::verify(
                 &source,
                 format(&source, source_format)?,
                 &destination,
-                format(&destination, destination_format)?,
-                policy(allow_entity_id_loss, allow_native_projection),
+                target,
+                policy(
+                    allow_entity_id_loss,
+                    allow_native_projection,
+                    allow_scid4_projection,
+                ),
                 cancel,
             )?;
             if args.json {

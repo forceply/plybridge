@@ -381,14 +381,19 @@ impl Render for Workspace {
                     let target = self.target.driver();
                     format!(
                         "Output: {}  •  {} {}",
-                        target.format.extension(),
+                        if target.format == core::Format::Scid4 {
+                            "SCID4 folder"
+                        } else {
+                            target.format.extension()
+                        },
                         target.id,
                         target.version
                     )
                 });
         let can_loss = self.inspection.as_ref().is_some_and(|i| {
             i.driver.format.native_source()
-                || (i.driver.format == core::Format::PlyByte && self.target == core::Format::Pgn)
+                || (i.driver.format == core::Format::PlyByte
+                    && matches!(self.target, core::Format::Pgn | core::Format::Scid4))
         });
         let native_source = self
             .inspection
@@ -402,7 +407,7 @@ impl Render for Workspace {
             .bg(cx.theme().muted);
         if let Some(i) = &self.inspection {
             details = details.child(Label::new("Fidelity and format capabilities").font_semibold())
-                .child(Label::new("Headers, moves, comments, NAGs, nested variations, custom starts, Chess960 and null moves."));
+                .child(Label::new("Only qualified representable fields are accepted. Unsupported records or fields are rejected."));
             for (index, message) in i.driver.limitations.iter().chain(&i.warnings).enumerate() {
                 details = details.child(Label::new(message.clone()).id(("source-detail", index)));
             }
@@ -612,8 +617,12 @@ impl Render for Workspace {
             .child(div().v_flex().gap_1()
                 .child(div().h_flex().gap_3().items_center().child(Label::new("2. Destination").font_semibold()).child(Button::new("destination").label("Choose destination…").track_focus(&self.destination_focus).disabled(busy || self.inspection.is_none()).on_click(cx.listener(|this, _, window, cx| {
                     if this.inspection.is_some() {
-                        let ext = this.target.extension();
-                        let path = rfd::FileDialog::new().set_title("PlyBridge — Choose destination").set_parent(window).add_filter(ext, &[ext]).set_file_name(format!("converted.{ext}")).save_file();
+                        let path = if this.target==core::Format::Scid4 {
+                            rfd::FileDialog::new().set_title("PlyBridge — Choose a new SCID database folder name").set_parent(window).add_filter("New SCID folder",&["scid4"]).set_file_name("converted.scid4").save_file()
+                        } else {
+                            let ext=this.target.extension();
+                            rfd::FileDialog::new().set_title("PlyBridge — Choose destination").set_parent(window).add_filter(ext, &[ext]).set_file_name(format!("converted.{ext}")).save_file()
+                        };
                         this.destination_focus.focus(window, cx);
                         if let Some(path) = path {
                             this.destination = Some(path);
@@ -622,15 +631,17 @@ impl Render for Workspace {
                         }
                     }
                 }))))
-                .child(if native_source {
-                    div().h_flex().gap_2()
-                        .child(Button::new("output-pgn").label("PGN").disabled(busy||self.target==core::Format::Pgn).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::Pgn;this.destination=None;cx.notify();})))
-                        .child(Button::new("output-pbyte").label("PlyByte").disabled(busy||self.target==core::Format::PlyByte).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::PlyByte;this.destination=None;cx.notify();})))
+                .child(if let Some(i)=&self.inspection {
+                    let source_format=i.driver.format;
+                    div().h_flex().gap_2().flex_wrap()
+                        .child(Button::new("output-pgn").label("PGN").disabled(busy||self.target==core::Format::Pgn||source_format==core::Format::Pgn).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::Pgn;this.destination=None;this.policy=core::Policy::Strict;cx.notify();})))
+                        .child(Button::new("output-pbyte").label("PlyByte").disabled(busy||self.target==core::Format::PlyByte||source_format==core::Format::PlyByte).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::PlyByte;this.destination=None;this.policy=core::Policy::Strict;cx.notify();})))
+                        .child(Button::new("output-scid4").label("SCID folder").disabled(busy||self.target==core::Format::Scid4||source_format==core::Format::Scid4||!core::Format::Scid4.writable()).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::Scid4;this.destination=None;this.policy=core::Policy::Strict;cx.notify();})))
                 } else {div()})
                 .child(Label::new(dest_label)).child(Label::new(destination_info))
-                .child(Label::new(match self.policy { core::Policy::Strict=>"Fidelity: Strict",core::Policy::DropEntityIds=>"Fidelity: Allow native entity ID loss",core::Policy::NativeProjection=>"Fidelity: Native playable projection; inactive slots and unsupported metadata may be omitted." }))
-                .child(div().h_flex().child(Button::new("policy").label(if self.policy == core::Policy::Strict { if native_source {"Authorize native projection"} else {"Authorize entity ID loss"} } else { "Restore strict policy" }).disabled(busy || !can_loss).on_click(cx.listener(|this, _, _, cx| {
-                    this.policy = if this.policy == core::Policy::Strict { if this.inspection.as_ref().is_some_and(|i|i.driver.format.native_source()) {core::Policy::NativeProjection} else {core::Policy::DropEntityIds} } else { core::Policy::Strict };
+                .child(Label::new(match self.policy { core::Policy::Strict=>"Fidelity: Strict",core::Policy::DropEntityIds=>"Fidelity: Allow native entity ID loss",core::Policy::NativeProjection=>"Fidelity: Native playable projection; inactive slots and unsupported metadata may be omitted.",core::Policy::Scid4PortableProjection=>"Fidelity: SCID portable projection; native-only metadata/IDs and excluded slots are counted." }))
+                .child(div().h_flex().child(Button::new("policy").label(if self.policy == core::Policy::Strict { if self.target==core::Format::Scid4 {"Allow SCID portable projection"} else if native_source {"Authorize native projection"} else {"Authorize entity ID loss"} } else { "Restore strict policy" }).disabled(busy || !can_loss).on_click(cx.listener(|this, _, _, cx| {
+                    this.policy = if this.policy == core::Policy::Strict { if this.target==core::Format::Scid4 {core::Policy::Scid4PortableProjection} else if this.inspection.as_ref().is_some_and(|i|i.driver.format.native_source()) {core::Policy::NativeProjection} else {core::Policy::DropEntityIds} } else { core::Policy::Strict };
                     cx.notify();
                 })))))
             .child(div().v_flex().gap_2().p_3().rounded_md().border_1().border_color(cx.theme().border)

@@ -5,7 +5,6 @@ at ScidVault 1a84374b5036ebc188171e99c23c4cae22c5a9b2. Producer and
 exporter: benini/scid 4a0d935680980ef135db089d7292bac18f76b1ca.
 
 All 112 input games are independently authored synthetic geometries.
-The native files and input/export PGNs are retained byte-for-byte, including
-producer whitespace. Native checksums are in geometry-source.sha256.
-The original failure is recorded in geometry-reader.log.
+The three native files here are retained byte-for-byte. Native checksums are in geometry-source.sha256.
+The original upstream ScidVault fixture directory and qualification history record the input/export PGNs and geometry-reader.log; those additional artifacts are not redistributed here. See https://github.com/forceply/scidvault for upstream provenance.
 No upstream executable or implementation is distributed here.

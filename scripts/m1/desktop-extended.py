@@ -143,7 +143,7 @@ try:
         main_window = wait(lambda: windows("^PlyBridge.*Convert$"), "No GPUI window")[0]
         xdo("windowsize", main_window, 1160, 820)
         xdo("windowfocus", "--sync", main_window)
-        wait(lambda: has("Select a local PGN"), "No initial workspace")
+        wait(lambda: has("Open source…") and has("Choose destination…") and has("Format and driver not yet identified"), "Initial source/destination workspace controls missing")
         baseline_windows = set(windows(".*"))
         # A real open dialog is cancelled, then reopened using keyboard traversal.
         press("Open source…")
@@ -184,6 +184,23 @@ try:
         assert hashlib.sha256(source.read_bytes()).hexdigest() == before
         checks["source_unchanged"] = True
         screenshot("desktop-reverse.png")
+        # Select the fresh SCID folder destination in the same real workspace.
+        si4_source = directory / "si4-source.pgn"
+        si4 = directory / "converted.scid4"
+        si4_source.write_text('[Event "SCID family fixture"]\n[Site "Lab"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 $1 {Center} (1. d4 d5) e5 1-0\n', encoding="utf-8")
+        press("Open source…")
+        dialog("Open source", si4_source)
+        wait(lambda: has("SCID family fixture"), "SCID source preview missing")
+        press("SCID folder")
+        wait(lambda: has("Output: SCID4 folder"), "SCID destination format missing")
+        press("Choose destination…")
+        dialog("Choose a new SCID database folder name", si4)
+        wait(lambda: has("Path preflight passed"), "SCID destination preflight missing")
+        press("Start conversion")
+        wait(lambda: has("Completed: 1 records; verification passed; 0 lost fields."), "SCID GUI conversion did not complete")
+        assert {p.name for p in si4.iterdir()} == {"database.si4", "database.sg4", "database.sn4"}
+        checks["keyboard_scid4_folder"] = verify(si4_source, si4)
+        screenshot("desktop-scid4.png")
         # Application theme only, no system preference changes.
         if has("Dark appearance"):
             press("Dark appearance")
@@ -223,6 +240,11 @@ try:
         report["status"] = "passed"
 except Exception as exc:
     report["error"] = str(exc)
+    if proc and proc.poll() is None:
+        try:
+            report["accessible_nodes_at_failure"] = [{"role": n["role"], "name": n["name"], "text": n["text"]} for n in nodes()]
+        except Exception:
+            pass
     if proc and proc.poll() is None:
         try:
             screenshot("desktop-extended-failure.png")

@@ -25,7 +25,7 @@ pub fn driver_registry() -> Vec<DriverAdmission> {
         ("plybyte-native","native","PlyByte 0.4.0 .pbyte read and new-file write"),
         ("cbvault-native","native","CBH/2CBH read; bounded unencrypted single-family CBV/CBZ; representational coverage receipt"),
         ("scidvault-native","native","SI3/SI4/SI5 read; UTF-8 legacy text contract"),
-        ("scidvault-si4-export","not integrated","Upstream fresh SI4 staged writer; separate multi-file destination admission"),
+        ("scidvault-si4-export",if crate::si4_output::available() {"native"} else {"unavailable"},"Fresh staged SI4 folder; strict portable facts, explicit counted native projection, atomic no-replace publication on supported filesystems"),
         ("official-scid","optional","Optional external GPL Scid PGN export comparison; user-selected trusted scidpgn; SI3/SI4 only, verified output"),
         ("pgn-extract","optional","Optional external GPL-3 PGN re-export; strict logical equality required; unsupported comment placement mismatches are not ranked"),
         ("oschess-cb-bridge","optional","Optional external AGPL CBH/2CBH PGN export reference; matching projected output required; not a writer"),
