@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           helper="$PWD/drivers/brett/target/release/brett-format-driver"
-          if [ "${{ runner.os }}" = Windows ]; then helper="$helper.exe"; fi
+          if [ "${{ runner.os }}" = Windows ]; then helper="$(cygpath -m "$helper.exe")"; fi
           export PLYBRIDGE_TEST_BRETT="$helper"
           cargo +1.100.1 test --locked -p plybridge-conversion -p plybridge-cli
       - run: cargo +1.100.1 build --locked -p plybridge-cli
@@ -67,7 +67,7 @@ jobs:
           binary=target/debug/plybridge
           if [ "${{ runner.os }}" = Windows ]; then binary="$binary.exe"; fi
           helper="$PWD/drivers/brett/target/release/brett-format-driver"
-          if [ "${{ runner.os }}" = Windows ]; then helper="$helper.exe"; fi
+          if [ "${{ runner.os }}" = Windows ]; then helper="$(cygpath -m "$helper.exe")"; fi
           export PLYBRIDGE_TEST_BRETT="$helper"
           python scripts/m1/cli-smoke.py "$binary" results/m1
       - run: cargo +1.100.1 clippy --locked -p plybridge-desktop --all-targets -- -D warnings
