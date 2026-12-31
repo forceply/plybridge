@@ -3,6 +3,7 @@
 //! Local conversion orchestration over native records. No chess model of our own.
 pub use plybyte::Cancel;
 mod benchmark;
+mod brett_write;
 mod native_sources;
 mod query_benchmark;
 mod reference_benchmark;
@@ -10,6 +11,10 @@ mod si4_output;
 mod write_benchmark;
 pub use benchmark::{
     BenchmarkReport, BenchmarkStatus, DriverAdmission, benchmark_read, driver_registry,
+};
+pub use brett_write::{
+    BrettWritePlan, BrettWriteReceipt, BrettWriteVerification, execute_brett_write,
+    plan_brett_write, verify_brett_write,
 };
 pub use native_sources::SourceCoverage;
 use plybyte::{

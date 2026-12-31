@@ -124,6 +124,23 @@ enum Command {
         #[arg(long)]
         receipt: Option<PathBuf>,
     },
+    /// Explicit isolated Brett writer: strict portable PGN to a new verified family folder.
+    BrettWrite {
+        source: PathBuf,
+        destination: PathBuf,
+        #[arg(long, value_enum)]
+        destination_format: FileFormat,
+        /// Trusted installed Brett format helper executable. Native defaults are unchanged.
+        #[arg(long)]
+        brett_writer: PathBuf,
+    },
+    /// Independently verify a previously published strict Brett output folder.
+    VerifyBrettWrite {
+        source: PathBuf,
+        destination: PathBuf,
+        #[arg(long, value_enum)]
+        destination_format: FileFormat,
+    },
     /// Compare two sources by canonical logical content and record order.
     Verify {
         source: PathBuf,
@@ -454,6 +471,78 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                 Outcome::Failed => 1,
                 Outcome::Cancelled => 130,
             })
+        }
+        Command::BrettWrite {
+            source,
+            destination,
+            destination_format,
+            brett_writer,
+        } => {
+            let plan = core::plan_brett_write(
+                &source,
+                &destination,
+                destination_format.into(),
+                &brett_writer,
+            )?;
+            let receipt = core::execute_brett_write(plan, cancel, |p| {
+                eprintln!("{:?}: {} records", p.phase, p.records);
+            });
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&receipt).expect("Brett writer receipt")
+                );
+            } else {
+                println!(
+                    "{:?}; exact portable verification: {}",
+                    receipt.outcome,
+                    receipt
+                        .verification
+                        .as_ref()
+                        .is_some_and(|v| v.logical.equal)
+                );
+                for message in receipt.errors.iter().chain(&receipt.warnings) {
+                    eprintln!("{message}");
+                }
+                if let Some(v) = &receipt.verification {
+                    println!(
+                        "{} games, {} bytes; target normalization fields {}; target metadata coverage limitations {}",
+                        v.logical.destination_records,
+                        v.family_bytes,
+                        v.target_normalizations.fields,
+                        v.target_coverage.metadata_incomplete_records
+                    );
+                }
+            }
+            Ok(match receipt.outcome {
+                Outcome::Completed => 0,
+                Outcome::Failed => 1,
+                Outcome::Cancelled => 130,
+            })
+        }
+        Command::VerifyBrettWrite {
+            source,
+            destination,
+            destination_format,
+        } => {
+            let v =
+                core::verify_brett_write(&source, &destination, destination_format.into(), cancel)?;
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&v).expect("Brett family verification")
+                );
+            } else {
+                println!(
+                    "Exact portable equality: {}; {} source games, {} destination games; target normalization fields {}; target metadata coverage limitations {}",
+                    v.logical.equal,
+                    v.logical.source_records,
+                    v.logical.destination_records,
+                    v.target_normalizations.fields,
+                    v.target_coverage.metadata_incomplete_records
+                );
+            }
+            Ok(if v.logical.equal { 0 } else { 2 })
         }
         Command::Verify {
             source,

@@ -302,7 +302,7 @@ pub(crate) fn verify_stage(
 /// Same-volume atomic no-replace rename. Never use std::fs::rename fallback
 /// (on POSIX an existing empty target directory could be overwritten).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     use rustix::fs::{RenameFlags, renameat_with};
     let f = File::open(
         from.parent()
@@ -325,7 +325,7 @@ fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 #[cfg(windows)]
 #[allow(unsafe_code)] // Audited MoveFileExW call; no replacement/copy flags.
-fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
     fn wide(p: &Path) -> std::io::Result<Vec<u16>> {
@@ -346,7 +346,7 @@ fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn rename_no_replace(_from: &Path, _to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_no_replace(_from: &Path, _to: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other(
         "atomic no-replace SI4 directory publication unavailable on this platform",
     ))
