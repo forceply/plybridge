@@ -68,6 +68,7 @@ impl TableDelegate for Games {
 enum Finished {
     Inspection(core::Result<core::Inspection>),
     Conversion(Box<core::Receipt>),
+    Benchmark(core::Result<core::BenchmarkReport>),
 }
 #[derive(Default)]
 struct Mailbox {
@@ -79,6 +80,8 @@ struct Workspace {
     destination: Option<PathBuf>,
     inspection: Option<core::Inspection>,
     receipt: Option<core::Receipt>,
+    benchmark_report: Option<core::BenchmarkReport>,
+    target: core::Format,
     status: String,
     policy: core::Policy,
     cancel: Option<core::Cancel>,
@@ -102,7 +105,9 @@ impl Workspace {
             destination: None,
             inspection: None,
             receipt: None,
-            status: "Select a local PGN or PlyByte database to begin.".into(),
+            benchmark_report: None,
+            target: core::Format::Pgn,
+            status: "Open a local chess database.".into(),
             policy: core::Policy::Strict,
             cancel: None,
             table,
@@ -144,6 +149,7 @@ impl Workspace {
         self.destination = None;
         self.inspection = None;
         self.receipt = None;
+        self.benchmark_report = None;
         self.policy = core::Policy::Strict;
         self.table.update(cx, |t, cx| {
             t.delegate_mut().0.clear();
@@ -178,7 +184,7 @@ impl Workspace {
         let source = self.source.as_ref().ok_or_else(failure)?;
         let destination = self.destination.as_ref().ok_or_else(failure)?;
         let format = self.inspection.as_ref().ok_or_else(failure)?.driver.format;
-        core::plan(source, format, destination, format.other(), self.policy)
+        core::plan(source, format, destination, self.target, self.policy)
     }
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {
@@ -216,6 +222,53 @@ impl Workspace {
         }
         self.poll(mailbox, window, cx);
     }
+    fn start_benchmark(
+        &mut self,
+        reference: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy() {
+            return;
+        }
+        let (Some(source), Some(info)) = (&self.source, &self.inspection) else {
+            return;
+        };
+        let source = source.clone();
+        let format = info.driver.format;
+        self.benchmark_report = None;
+        self.status = if reference.is_some() {
+            "Comparing verified SCID exports…"
+        } else {
+            "Benchmarking full logical read…"
+        }
+        .into();
+        let cancel = core::Cancel::default();
+        self.cancel = Some(cancel.clone());
+        let mailbox = Arc::new(Mutex::new(Mailbox::default()));
+        let worker = mailbox.clone();
+        let spawned = std::thread::Builder::new()
+            .name("plybridge-benchmark".into())
+            .stack_size(core::WORKER_STACK_BYTES)
+            .spawn(move || {
+                let progress = |p| {
+                    worker.lock().expect("mailbox").progress = Some(p);
+                };
+                let r = if let Some(exe) = reference {
+                    core::benchmark_scid_export(&source, format, &exe, 3, &cancel, progress)
+                } else {
+                    core::benchmark_read(&source, format, 3, &cancel, progress)
+                };
+                worker.lock().expect("mailbox").finished = Some(Finished::Benchmark(r));
+            });
+        if let Err(e) = spawned {
+            self.cancel = None;
+            self.status = format!("Cannot start benchmark: {e}");
+            cx.notify();
+            return;
+        }
+        self.poll(mailbox, window, cx);
+    }
     fn poll(&self, mailbox: Arc<Mutex<Mailbox>>, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -239,6 +292,11 @@ impl Workspace {
                         }
                         match done {
                             Finished::Inspection(Ok(info)) => {
+                                this.target = this
+                                    .destination
+                                    .as_ref()
+                                    .and_then(|p| core::destination_format(p).ok())
+                                    .unwrap_or(info.driver.format.other());
                                 this.status = if this.destination.is_some() {
                                     "Source inspected. Review the destination and start conversion."
                                 } else {
@@ -267,6 +325,17 @@ impl Workspace {
                                     receipt.losses.fields
                                 );
                                 this.receipt = Some(*receipt);
+                            }
+                            Finished::Benchmark(Ok(report)) => {
+                                this.status = format!(
+                                    "Benchmark completed: {} records; {} measured driver lanes.",
+                                    report.reference_records,
+                                    report.lanes.iter().filter(|l| !l.trials.is_empty()).count()
+                                );
+                                this.benchmark_report = Some(report);
+                            }
+                            Finished::Benchmark(Err(e)) => {
+                                this.status = format!("Benchmark failed: {e}")
                             }
                         }
                     }
@@ -308,8 +377,8 @@ impl Render for Workspace {
         let destination_info =
             self.inspection
                 .as_ref()
-                .map_or("Choose a source first".into(), |i| {
-                    let target = i.driver.format.other().driver();
+                .map_or("Choose a source first".into(), |_| {
+                    let target = self.target.driver();
                     format!(
                         "Output: {}  •  {} {}",
                         target.format.extension(),
@@ -317,10 +386,14 @@ impl Render for Workspace {
                         target.version
                     )
                 });
-        let can_loss = self
+        let can_loss = self.inspection.as_ref().is_some_and(|i| {
+            i.driver.format.native_source()
+                || (i.driver.format == core::Format::PlyByte && self.target == core::Format::Pgn)
+        });
+        let native_source = self
             .inspection
             .as_ref()
-            .is_some_and(|i| i.driver.format == core::Format::PlyByte);
+            .is_some_and(|i| i.driver.format.native_source());
         let mut details = div()
             .v_flex()
             .gap_1()
@@ -333,7 +406,7 @@ impl Render for Workspace {
             for (index, message) in i.driver.limitations.iter().chain(&i.warnings).enumerate() {
                 details = details.child(Label::new(message.clone()).id(("source-detail", index)));
             }
-            let destination_driver = i.driver.format.other().driver();
+            let destination_driver = self.target.driver();
             for (index, message) in destination_driver.limitations.iter().enumerate() {
                 details = details.child(
                     Label::new(format!("Output: {message}")).id(("destination-detail", index)),
@@ -357,7 +430,43 @@ impl Render for Workspace {
                 )));
             }
         }
-        let mut actions = div().h_flex().gap_2();
+        if let Some(r) = &self.benchmark_report {
+            details = details.child(Label::new(r.operation.clone()).font_semibold());
+            for (index, lane) in r.lanes.iter().enumerate() {
+                let measurement = match (lane.median_seconds, lane.records_per_second) {
+                    (Some(s), Some(rate)) => format!("{s:.3} s · {rate:.0} records/s"),
+                    _ => "Not ranked".into(),
+                };
+                details = details.child(
+                    Label::new(format!(
+                        "{} · {:?} · {}{}",
+                        lane.driver,
+                        lane.status,
+                        measurement,
+                        lane.reason
+                            .as_ref()
+                            .map(|s| format!(" — {s}"))
+                            .unwrap_or_default()
+                    ))
+                    .id(("benchmark-lane", index)),
+                );
+            }
+        }
+        if let Some(r) = &self.receipt {
+            details = details.child(Label::new(format!(
+                "Verified conversion + reopen: {:.3} s · {} records",
+                r.elapsed_ms as f64 / 1000.,
+                r.written_records
+            )));
+            details = details.child(Label::new(format!(
+                "Source slots: {} · deleted: {} · nonplayable: {} · metadata coverage limited: {}",
+                r.source_coverage.slots,
+                r.source_coverage.deleted,
+                r.source_coverage.nonplayable,
+                r.source_coverage.metadata_incomplete_records
+            )));
+        }
+        let mut actions = div().h_flex().flex_wrap().gap_2();
         if busy {
             actions = actions.child(
                 Button::new("cancel")
@@ -379,6 +488,34 @@ impl Render for Workspace {
                     .primary()
                     .disabled(self.inspection.is_none() || self.destination.is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
+            );
+        }
+        if !busy {
+            actions = actions.child(
+                Button::new("benchmark")
+                    .label("Benchmark read")
+                    .disabled(self.inspection.is_none())
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.start_benchmark(None, window, cx)),
+                    ),
+            );
+        }
+        if !busy
+            && self.inspection.as_ref().is_some_and(|i| {
+                matches!(i.driver.format, core::Format::Scid3 | core::Format::Scid4)
+            })
+        {
+            actions = actions.child(
+                Button::new("compare-scid")
+                    .label("Compare SCID export…")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .set_title("Select trusted installed Scid scidpgn executable")
+                            .pick_file()
+                        {
+                            this.start_benchmark(Some(path), window, cx);
+                        }
+                    })),
             );
         }
         if self.receipt.is_some() && !busy {
@@ -421,7 +558,7 @@ impl Render for Workspace {
             .child(Label::new("Convert chess databases locally • Verify before publishing"))
             .child(div().v_flex().gap_1()
                 .child(div().h_flex().gap_3().items_center().child(Label::new("1. Source").font_semibold()).child(Button::new("source").label("Open source…").track_focus(&self.source_focus).disabled(busy).on_click(cx.listener(|this, _, window, cx| {
-                    let path = rfd::FileDialog::new().set_title("PlyBridge — Open source").set_parent(window).add_filter("Chess databases", &["pgn", "plybyte", "pb"]).pick_file();
+                    let path = rfd::FileDialog::new().set_title("PlyBridge — Open source").set_parent(window).add_filter("Chess databases", &["pgn", "pbyte", "cbh", "2cbh", "cbv", "cbz", "si3", "si4", "si5"]).pick_file();
                     this.source_focus.focus(window, cx);
                     if let Some(path) = path { this.restore_source_focus = true; this.select(path, window, cx); }
                 }))))
@@ -429,8 +566,8 @@ impl Render for Workspace {
             .child(div().flex_1().min_h(px(180. * self.scale as f32 / 100.)).child(DataTable::new(&self.table).with_size(gpui_kit::component::Size::Size(px(32. * self.scale as f32 / 100.))).accessibility_label("Source game preview").stripe(true)))
             .child(div().v_flex().gap_1()
                 .child(div().h_flex().gap_3().items_center().child(Label::new("2. Destination").font_semibold()).child(Button::new("destination").label("Choose destination…").track_focus(&self.destination_focus).disabled(busy || self.inspection.is_none()).on_click(cx.listener(|this, _, window, cx| {
-                    if let Some(i) = &this.inspection {
-                        let ext = i.driver.format.other().extension();
+                    if this.inspection.is_some() {
+                        let ext = this.target.extension();
                         let path = rfd::FileDialog::new().set_title("PlyBridge — Choose destination").set_parent(window).add_filter(ext, &[ext]).set_file_name(format!("converted.{ext}")).save_file();
                         this.destination_focus.focus(window, cx);
                         if let Some(path) = path {
@@ -440,10 +577,15 @@ impl Render for Workspace {
                         }
                     }
                 }))))
+                .child(if native_source {
+                    div().h_flex().gap_2()
+                        .child(Button::new("output-pgn").label("PGN").disabled(busy||self.target==core::Format::Pgn).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::Pgn;this.destination=None;cx.notify();})))
+                        .child(Button::new("output-pbyte").label("PlyByte").disabled(busy||self.target==core::Format::PlyByte).on_click(cx.listener(|this,_,_,cx|{this.target=core::Format::PlyByte;this.destination=None;cx.notify();})))
+                } else {div()})
                 .child(Label::new(dest_label)).child(Label::new(destination_info))
-                .child(Label::new(if self.policy == core::Policy::Strict { "Fidelity: Strict (default; fail on unsupported content)" } else { "Fidelity: Allow removal of native entity IDs only" }))
-                .child(div().h_flex().child(Button::new("policy").label(if self.policy == core::Policy::Strict { "Authorize entity ID loss" } else { "Restore strict policy" }).disabled(busy || !can_loss).on_click(cx.listener(|this, _, _, cx| {
-                    this.policy = if this.policy == core::Policy::Strict { core::Policy::DropEntityIds } else { core::Policy::Strict };
+                .child(Label::new(match self.policy { core::Policy::Strict=>"Fidelity: Strict",core::Policy::DropEntityIds=>"Fidelity: Allow native entity ID loss",core::Policy::NativeProjection=>"Fidelity: Native playable projection; inactive slots and unsupported metadata may be omitted." }))
+                .child(div().h_flex().child(Button::new("policy").label(if self.policy == core::Policy::Strict { if native_source {"Authorize native projection"} else {"Authorize entity ID loss"} } else { "Restore strict policy" }).disabled(busy || !can_loss).on_click(cx.listener(|this, _, _, cx| {
+                    this.policy = if this.policy == core::Policy::Strict { if this.inspection.as_ref().is_some_and(|i|i.driver.format.native_source()) {core::Policy::NativeProjection} else {core::Policy::DropEntityIds} } else { core::Policy::Strict };
                     cx.notify();
                 })))))
             .child(div().v_flex().gap_2().p_3().rounded_md().border_1().border_color(cx.theme().border)

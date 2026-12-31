@@ -6,12 +6,24 @@ use std::path::PathBuf;
 enum FileFormat {
     Pgn,
     Plybyte,
+    Cbh,
+    TwoCbh,
+    Cbv,
+    Si3,
+    Si4,
+    Si5,
 }
 impl From<FileFormat> for Format {
     fn from(f: FileFormat) -> Self {
         match f {
             FileFormat::Pgn => Self::Pgn,
             FileFormat::Plybyte => Self::PlyByte,
+            FileFormat::Cbh => Self::ChessBase,
+            FileFormat::TwoCbh => Self::ChessBase2,
+            FileFormat::Cbv => Self::ChessBaseArchive,
+            FileFormat::Si3 => Self::Scid3,
+            FileFormat::Si4 => Self::Scid4,
+            FileFormat::Si5 => Self::Scid5,
         }
     }
 }
@@ -29,6 +41,19 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Command {
+    /// Show admitted native drivers and unavailable reference candidates.
+    Drivers,
+    /// Run equal-work full logical read trials with digest validation.
+    Benchmark {
+        source: PathBuf,
+        #[arg(long, value_enum)]
+        source_format: Option<FileFormat>,
+        #[arg(long, default_value_t=3, value_parser=clap::value_parser!(u32).range(1..=9))]
+        runs: u32,
+        /// Trusted version-pinned scidpgn path: switch to independently verified SI3/SI4 PGN export comparison.
+        #[arg(long)]
+        scid_reference: Option<PathBuf>,
+    },
     /// Inspect a source with a bounded preview.
     Inspect {
         source: PathBuf,
@@ -48,6 +73,9 @@ enum Command {
         /// Explicitly authorize removal of native entity IDs for PGN output.
         #[arg(long)]
         allow_entity_id_loss: bool,
+        /// Permit documented native source projection, inactive slot omission and PGN attribute loss.
+        #[arg(long, conflicts_with = "allow_entity_id_loss")]
+        allow_native_projection: bool,
         /// Save a versioned receipt to a new file.
         #[arg(long)]
         receipt: Option<PathBuf>,
@@ -62,6 +90,9 @@ enum Command {
         destination_format: Option<FileFormat>,
         #[arg(long)]
         allow_entity_id_loss: bool,
+        /// Permit documented native source projection, inactive slot omission and PGN attribute loss.
+        #[arg(long, conflicts_with = "allow_entity_id_loss")]
+        allow_native_projection: bool,
     },
 }
 fn format(path: &std::path::Path, hint: Option<FileFormat>) -> core::Result<Format> {
@@ -71,8 +102,10 @@ fn output_format(path: &std::path::Path, hint: Option<FileFormat>) -> core::Resu
     hint.map(Into::into)
         .map_or_else(|| core::destination_format(path), Ok)
 }
-fn policy(allow: bool) -> Policy {
-    if allow {
+fn policy(allow: bool, projection: bool) -> Policy {
+    if projection {
+        Policy::NativeProjection
+    } else if allow {
         Policy::DropEntityIds
     } else {
         Policy::Strict
@@ -80,6 +113,73 @@ fn policy(allow: bool) -> Policy {
 }
 fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
     match args.command {
+        Command::Drivers => {
+            let registry = core::driver_registry();
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&registry).expect("registry")
+                );
+            } else {
+                for d in registry {
+                    println!("{}: {} — {}", d.id, d.status, d.scope);
+                }
+            }
+            Ok(0)
+        }
+        Command::Benchmark {
+            source,
+            source_format,
+            runs,
+            scid_reference,
+        } => {
+            let selected = format(&source, source_format)?;
+            let progress = |p: core::Progress| {
+                if p.records.is_multiple_of(4096) {
+                    eprintln!("{:?}: {} records", p.phase, p.records);
+                }
+            };
+            let report = if let Some(exe) = scid_reference {
+                core::benchmark_scid_export(
+                    &source,
+                    selected,
+                    &exe,
+                    runs as usize,
+                    cancel,
+                    progress,
+                )?
+            } else {
+                core::benchmark_read(&source, selected, runs as usize, cancel, progress)?
+            };
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).expect("benchmark report")
+                );
+            } else {
+                for lane in &report.lanes {
+                    println!(
+                        "{}: {:?}; median {:?} s, {:?} records/s; {}",
+                        lane.driver,
+                        lane.status,
+                        lane.median_seconds,
+                        lane.records_per_second,
+                        lane.reason.as_deref().unwrap_or("verified equal work")
+                    );
+                }
+            }
+            Ok(
+                if report
+                    .lanes
+                    .iter()
+                    .any(|l| l.status == core::BenchmarkStatus::Invalid)
+                {
+                    2
+                } else {
+                    0
+                },
+            )
+        }
         Command::Inspect {
             source,
             source_format,
@@ -131,6 +231,7 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             source_format,
             destination_format,
             allow_entity_id_loss,
+            allow_native_projection,
             receipt,
         } => {
             let plan = core::plan(
@@ -138,7 +239,7 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                 format(&source, source_format)?,
                 &destination,
                 output_format(&destination, destination_format)?,
-                policy(allow_entity_id_loss),
+                policy(allow_entity_id_loss, allow_native_projection),
             )?;
             let mut last = None;
             let result = core::execute(plan, cancel, |p: Progress| {
@@ -179,13 +280,14 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             source_format,
             destination_format,
             allow_entity_id_loss,
+            allow_native_projection,
         } => {
             let result = core::verify(
                 &source,
                 format(&source, source_format)?,
                 &destination,
                 format(&destination, destination_format)?,
-                policy(allow_entity_id_loss),
+                policy(allow_entity_id_loss, allow_native_projection),
                 cancel,
             )?;
             if args.json {

@@ -133,7 +133,7 @@ try:
     with tempfile.TemporaryDirectory(prefix="plybridge-desktop-m1-") as tmp, (out / "desktop-extended.log").open("w") as log:
         directory = Path(tmp)
         source = directory / "source.pgn"
-        native = directory / "converted.plybyte"
+        native = directory / "converted.pbyte"
         exported = directory / "exported.pgn"
         receipt = directory / "receipt.json"
         shutil.copyfile(fixture, source)
@@ -202,7 +202,7 @@ try:
         wait(lambda: has("Dark appearance"), "Light appearance state missing")
         # Cancellation of actual native conversion; fixture is intentionally large enough to observe progress.
         long_source = directory / "cancel-source.pgn"
-        cancelled = directory / "cancelled.plybyte"
+        cancelled = directory / "cancelled.pbyte"
         long_source.write_text('[Event "Cancellation fixture"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 *\n\n' * 40000)
         long_hash = hashlib.sha256(long_source.read_bytes()).hexdigest()
         press("Open source…")

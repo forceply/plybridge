@@ -16,7 +16,7 @@ def run(*args):
     return json.loads(p.stdout)
 with tempfile.TemporaryDirectory() as temp:
     directory = Path(temp)
-    db = directory / "fixture.plybyte"
+    db = directory / "fixture.pbyte"
     pgn = directory / "export.pgn"
     report = {"inspection": run("inspect", fixture), "import": run("convert", fixture, db),
               "native_inspection": run("inspect", db), "export": run("convert", db, pgn),

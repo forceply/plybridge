@@ -1,14 +1,22 @@
 #![forbid(unsafe_code)]
 //! Local conversion orchestration over native records. No chess model of our own.
 pub use plybyte::Cancel;
+mod benchmark;
+mod native_sources;
+pub use benchmark::{
+    BenchmarkReport, BenchmarkStatus, DriverAdmission, benchmark_read, benchmark_scid_export,
+    driver_registry,
+};
+pub use native_sources::SourceCoverage;
 use plybyte::{
-    Error as NativeError, GameId, IndexOptions, NativeDatabase, NativeOptions,
+    Error as NativeError, GameId, NativeDatabase, NativeOptions, ProfileOptions,
     Result as NativeResult, pgn,
     records::{PlayableRecord, RecordAttributes},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
@@ -61,19 +69,37 @@ pub enum Format {
     Pgn,
     #[serde(rename = "plybyte")]
     PlyByte,
+    ChessBase,
+    ChessBase2,
+    ChessBaseArchive,
+    Scid3,
+    Scid4,
+    Scid5,
 }
 impl Format {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Pgn => "pgn",
-            Self::PlyByte => "plybyte",
+            Self::PlyByte => "pbyte",
+            Self::ChessBase => "cbh",
+            Self::ChessBase2 => "2cbh",
+            Self::ChessBaseArchive => "cbv",
+            Self::Scid3 => "si3",
+            Self::Scid4 => "si4",
+            Self::Scid5 => "si5",
         }
     }
     pub fn other(self) -> Self {
         match self {
             Self::Pgn => Self::PlyByte,
-            Self::PlyByte => Self::Pgn,
+            _ => Self::Pgn,
         }
+    }
+    pub fn writable(self) -> bool {
+        matches!(self, Self::Pgn | Self::PlyByte)
+    }
+    pub fn native_source(self) -> bool {
+        !self.writable()
     }
     pub fn driver(self) -> Driver {
         let mut capabilities = vec![
@@ -95,21 +121,32 @@ impl Format {
             Self::PlyByte => {
                 capabilities.extend([Capability::NativeEntityIds, Capability::NativeRecordFacts]);
                 vec![
-                    "Experimental single-file native format; lock/ownership sidecars may be created on read-only open".into(),
+                    "Pre-1.0 single-file native format; lock/ownership sidecars may be created on read-only open".into(),
                     "16 GiB default map bound; 120 second native read lease".into(),
                 ]
             }
+            Self::ChessBase | Self::ChessBase2 => vec!["Native read-only ChessBase game family; select the header and retain all companions.".into(), "Projection cannot represent every native metadata/annotation fact. Explicit consent required; corrupt playable records fail.".into()],
+            Self::ChessBaseArchive => vec!["Read-only single-family CBV/CBZ, unencrypted only. 64 MiB per member and 512 MiB total decompressed bound; larger archives require external extraction.".into(), "Explicit projection consent required; no native asset or proprietary metadata round-trip claim.".into()],
+            Self::Scid3 | Self::Scid4 | Self::Scid5 => vec!["Read-only native SCID game family; UTF-8 names, active records only. Deleted slots are counted and require explicit consent to omit.".into()],
         };
         Driver {
             format: self,
             id: match self {
-                Self::Pgn => "plybyte-pgn",
+                Self::Pgn => "pgnvault-plybyte-interchange",
                 Self::PlyByte => "plybyte-native",
+                Self::ChessBase | Self::ChessBase2 | Self::ChessBaseArchive => "cbvault-native",
+                Self::Scid3 | Self::Scid4 | Self::Scid5 => "scidvault-native",
             }
             .into(),
-            version: "0.3.0+git.d97f754".into(),
+            version: match self {
+                Self::Pgn => "0.4.1 (via PlyByte 0.4.0)",
+                Self::PlyByte => "0.4.0",
+                Self::ChessBase | Self::ChessBase2 | Self::ChessBaseArchive => "0.10.0",
+                _ => "0.3.1",
+            }
+            .into(),
             read: true,
-            write: true,
+            write: self.writable(),
             capabilities,
             limitations,
         }
@@ -145,6 +182,9 @@ pub enum Policy {
     #[default]
     Strict,
     DropEntityIds,
+    /// Explicitly consent to the documented native-source projection and omitted
+    /// inactive/nonplayable slots. For PGN also drops native-only attributes/IDs.
+    NativeProjection,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Preview {
@@ -163,6 +203,7 @@ pub struct Inspection {
     pub preview_complete: bool,
     pub native_format_revision: Option<u32>,
     pub warnings: Vec<String>,
+    pub source_coverage: SourceCoverage,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Plan {
@@ -194,6 +235,7 @@ pub struct Losses {
     pub event_ids: u64,
     pub site_ids: u64,
     pub examples: Vec<String>,
+    pub native_attribute_fields: BTreeMap<String, u64>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Verification {
@@ -205,6 +247,7 @@ pub struct Verification {
     pub digest_schema: String,
     pub policy: Policy,
     pub permitted_losses: Losses,
+    pub source_coverage: SourceCoverage,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -220,6 +263,7 @@ pub struct Receipt {
     pub outcome: Outcome,
     pub written_records: u64,
     pub losses: Losses,
+    pub source_coverage: SourceCoverage,
     pub verification: Option<Verification>,
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
@@ -235,11 +279,11 @@ pub fn destination_format(path: &Path) -> Result<Format> {
         .unwrap_or_default();
     if ext.eq_ignore_ascii_case("pgn") {
         Ok(Format::Pgn)
-    } else if ext.eq_ignore_ascii_case("plybyte") || ext.eq_ignore_ascii_case("pb") {
+    } else if ext.eq_ignore_ascii_case("pbyte") {
         Ok(Format::PlyByte)
     } else {
         Err(fail(
-            "Select .pgn or .plybyte, or specify the destination format explicitly",
+            "Select .pgn or .pbyte, or specify the destination format explicitly",
         ))
     }
 }
@@ -249,6 +293,28 @@ pub fn destination_format(path: &Path) -> Result<Format> {
 pub fn detect(path: &Path) -> Result<Format> {
     if !path.metadata()?.is_file() {
         return Err(fail("Source must be a regular file"));
+    }
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let native = match ext.as_str() {
+        "cbh" => Some(Format::ChessBase),
+        "2cbh" => Some(Format::ChessBase2),
+        "cbv" | "cbz" => Some(Format::ChessBaseArchive),
+        "si3" => Some(Format::Scid3),
+        "si4" => Some(Format::Scid4),
+        "si5" => Some(Format::Scid5),
+        _ => None,
+    };
+    if let Some(format) = native {
+        return Ok(format);
+    }
+    if matches!(ext.as_str(), "plybyte" | "pb") {
+        return Err(fail(
+            "Legacy preview PlyByte extension is not the published .pbyte format; use the original reader to migrate.",
+        ));
     }
     let mut prefix = Vec::with_capacity(4096);
     File::open(path)?.take(4096).read_to_end(&mut prefix)?;
@@ -271,7 +337,7 @@ pub fn detect(path: &Path) -> Result<Format> {
         return Ok(Format::PlyByte);
     }
     Err(fail(
-        "Unrecognized binary or non-UTF-8 source; M1 supports PGN and native PlyByte",
+        "Unrecognized binary or non-UTF-8 source; select a supported source header or archive",
     ))
 }
 fn open_read(path: &Path) -> NativeResult<NativeDatabase> {
@@ -284,8 +350,24 @@ fn visit(
     path: &Path,
     format: Format,
     cancel: &Cancel,
+    f: impl FnMut(PlayableRecord) -> NativeResult<()>,
+) -> NativeResult<()> {
+    visit_accounted(path, format, cancel, &mut SourceCoverage::default(), f)
+}
+fn visit_accounted(
+    path: &Path,
+    format: Format,
+    cancel: &Cancel,
+    coverage: &mut SourceCoverage,
     mut f: impl FnMut(PlayableRecord) -> NativeResult<()>,
 ) -> NativeResult<()> {
+    if format.native_source() {
+        return native_sources::visit_native(path, format, cancel, coverage, f);
+    }
+    let mut accept = |r: PlayableRecord| {
+        coverage.playable(&r);
+        f(r)
+    };
     match format {
         Format::Pgn => {
             pgn::read_pgn(
@@ -293,7 +375,7 @@ fn visit(
                 cancel,
                 |game| {
                     let attributes = RecordAttributes::authored(&game)?;
-                    f(PlayableRecord { game, attributes })
+                    accept(PlayableRecord { game, attributes })
                 },
             )?;
             Ok(())
@@ -304,7 +386,7 @@ fn visit(
                 let expected = s.count()?;
                 let mut count = 0;
                 s.visit(|record| {
-                    f(record)?;
+                    accept(record)?;
                     count += 1;
                     Ok(())
                 })?;
@@ -318,6 +400,7 @@ fn visit(
             db.close();
             result
         }
+        _ => Err(NativeError::Unsupported("source adapter")),
     }
 }
 pub fn inspect(path: &Path, format: Format, limit: usize, cancel: &Cancel) -> Result<Inspection> {
@@ -329,6 +412,7 @@ pub fn inspect(path: &Path, format: Format, limit: usize, cancel: &Cancel) -> Re
         preview_complete: false,
         native_format_revision: None,
         warnings: vec![],
+        source_coverage: SourceCoverage::default(),
     };
     let mut stopped = false;
     let mut collect = |r: PlayableRecord| {
@@ -348,17 +432,23 @@ pub fn inspect(path: &Path, format: Format, limit: usize, cancel: &Cancel) -> Re
         Ok(())
     };
     let status = match format {
-        Format::Pgn => visit(path, format, cancel, &mut collect),
+        Format::Pgn => {
+            visit_accounted(path, format, cancel, &mut out.source_coverage, &mut collect)
+        }
         Format::PlyByte => {
             let db = open_read(path)?;
             out.native_format_revision = Some(db.capabilities(cancel)?.format_revision);
             let result = db.read(cancel, |s| {
                 out.record_count = Some(s.count()?);
-                s.visit(&mut collect)
+                s.visit(|r| {
+                    out.source_coverage.playable(&r);
+                    collect(r)
+                })
             });
             db.close();
             result
         }
+        _ => visit_accounted(path, format, cancel, &mut out.source_coverage, &mut collect),
     };
     match status {
         Ok(()) => {
@@ -373,6 +463,9 @@ pub fn inspect(path: &Path, format: Format, limit: usize, cancel: &Cancel) -> Re
                 .push("Preview is bounded; later records have not been checked.".into());
         }
         Err(e) => return Err(e.into()),
+    }
+    if out.source_coverage.requires_projection_consent() {
+        out.warnings.push("Observed source coverage includes omissions or inactive/nonplayable slots; review the explicit projection policy before converting.".into());
     }
     Ok(out)
 }
@@ -398,12 +491,12 @@ pub fn plan(
     destination_format: Format,
     policy: Policy,
 ) -> Result<Plan> {
-    if source_format == destination_format {
-        return Err(fail("M1 supports conversion between PGN and PlyByte only"));
+    if source_format == destination_format || !destination_format.writable() {
+        return Err(fail(
+            "Choose a different writable destination (.pgn or .pbyte).",
+        ));
     }
-    if policy != Policy::Strict && destination_format != Format::Pgn {
-        return Err(fail("Entity ID loss consent is only valid for PGN output"));
-    }
+    validate_policy(source_format, destination_format, policy)?;
     let source = source.canonicalize()?;
     if !source.is_file() {
         return Err(fail("Source must be a regular file"));
@@ -438,6 +531,34 @@ pub fn plan(
         ],
     })
 }
+fn validate_policy(source: Format, target: Format, policy: Policy) -> Result<()> {
+    if policy == Policy::DropEntityIds && target != Format::Pgn {
+        return Err(fail("Entity ID loss consent is only valid for PGN output"));
+    }
+    if policy == Policy::NativeProjection && !source.native_source() {
+        return Err(fail(
+            "Native projection consent applies only to ChessBase/SCID sources.",
+        ));
+    }
+    if matches!(
+        source,
+        Format::ChessBase | Format::ChessBase2 | Format::ChessBaseArchive
+    ) && policy != Policy::NativeProjection
+    {
+        return Err(fail(
+            "ChessBase has incomplete native metadata coverage; authorize the explicit native projection or choose another source.",
+        ));
+    }
+    Ok(())
+}
+fn validate_coverage(c: &SourceCoverage, policy: Policy) -> Result<()> {
+    if policy != Policy::NativeProjection && c.requires_projection_consent() {
+        return Err(fail(
+            "Source contains non-represented coverage or inactive/nonplayable slots; explicit native projection consent is required.",
+        ));
+    }
+    Ok(())
+}
 /// Canonical logical digest excludes source-local game IDs, not entity IDs.
 /// Start representations are normalized to the native board bytes, not SAN/FEN.
 struct Logical {
@@ -465,12 +586,54 @@ impl Logical {
                 Ok(())
             }
         }
+        // SCID's origin.source is explicitly a random/time-dependent handle
+        // namespace, not persistent file identity. Normalize only that nonce
+        // for SCID index/encoding v1 in the verification digest. Preserve
+        // source-record ID, origin presence/generation, schema and raw bytes;
+        // the stored native record itself is unchanged.
+        fn normalize(p: &mut chessdb::metadata::SourceProvenance) {
+            if p.namespace() == "forceply.scidvault"
+                && p.revision() == 1
+                && matches!(
+                    p.schema(),
+                    "si3-index" | "si4-index" | "si5-index" | "text-encoding"
+                )
+            {
+                if let Some(mut o) = p.view().origin {
+                    o.source = [0; 16];
+                    *p = p.clone().with_origin(o);
+                }
+            }
+        }
+        let is_scid = |p: &chessdb::metadata::SourceProvenance| {
+            p.namespace() == "forceply.scidvault" && p.view().origin.is_some()
+        };
+        let mut normalized = None;
+        if r.attributes.provenance.as_ref().is_some_and(is_scid)
+            || r.attributes
+                .additional
+                .as_ref()
+                .and_then(|a| a.details.as_ref())
+                .is_some_and(|d| d.provenance.iter().any(is_scid))
+        {
+            let mut a = r.attributes.clone();
+            if let Some(p) = &mut a.provenance {
+                normalize(p);
+            }
+            if let Some(d) = a.additional.as_mut().and_then(|a| a.details.as_mut()) {
+                for p in &mut d.provenance {
+                    normalize(p);
+                }
+            }
+            normalized = Some(a);
+        }
+        let attrs = normalized.as_ref().unwrap_or(&r.attributes);
         // Each compact JSON tuple contains no literal newlines; newline
         // framing is unambiguous. This is verification only, not a driver
         // interchange format. The move tree and attributes remain borrowed.
         serde_json::to_writer(
             HashWriter(&mut self.sha),
-            &(&header, board.as_slice(), &r.game.line, &r.attributes),
+            &(&header, board.as_slice(), &r.game.line, attrs),
         )
         .map_err(native)?;
         self.sha.update(b"\n");
@@ -491,12 +654,43 @@ fn project(
     if target != Format::Pgn {
         return Ok(());
     }
-    if r.attributes != RecordAttributes::authored(&r.game)? {
-        return Err(NativeError::Unsupported(
-            "native record facts cannot be represented in PGN",
-        ));
+    let authored = RecordAttributes::authored(&r.game)?;
+    let mut lost_native = false;
+    if r.attributes != authored {
+        if policy != Policy::NativeProjection {
+            return Err(NativeError::Unsupported(
+                "native record facts cannot be represented in PGN",
+            ));
+        }
+        // Count each named attribute group that differs from ordinary PGN.
+        let a = &r.attributes;
+        let mut groups = vec![];
+        macro_rules! changed { ($($field:ident),*) => { $(if a.$field != authored.$field { groups.push(stringify!($field)); })* }; }
+        changed!(
+            kind,
+            names,
+            author,
+            annotator,
+            source,
+            eco,
+            chess960,
+            round,
+            subround,
+            time_controls,
+            provenance,
+            additional
+        );
+        for group in groups {
+            *losses
+                .native_attribute_fields
+                .entry(group.into())
+                .or_default() += 1;
+            losses.fields += 1;
+        }
+        lost_native = true;
+        r.attributes = authored;
     }
-    if policy == Policy::DropEntityIds {
+    if matches!(policy, Policy::DropEntityIds | Policy::NativeProjection) {
         let h = &mut r.game.header;
         let mut fields = vec![];
         for (label, entity, count) in [
@@ -511,18 +705,30 @@ fn project(
                 fields.push(label);
             }
         }
-        if !fields.is_empty() {
+        if !fields.is_empty() || lost_native {
             losses.records += 1;
             if losses.examples.len() < 10 {
-                losses
-                    .examples
-                    .push(format!("Record {ordinal}: {}", fields.join(", ")));
+                losses.examples.push(format!(
+                    "Record {ordinal}: {}{}",
+                    fields.join(", "),
+                    if lost_native {
+                        " native attribute groups"
+                    } else {
+                        ""
+                    }
+                ));
             }
         }
     }
     Ok(())
 }
-fn comparison(a: Logical, b: Logical, policy: Policy, permitted_losses: Losses) -> Verification {
+fn comparison(
+    a: Logical,
+    b: Logical,
+    policy: Policy,
+    permitted_losses: Losses,
+    source_coverage: SourceCoverage,
+) -> Verification {
     let (source_records, source_digest) = a.finish();
     let (destination_records, destination_digest) = b.finish();
     Verification {
@@ -531,9 +737,10 @@ fn comparison(a: Logical, b: Logical, policy: Policy, permitted_losses: Losses) 
         destination_records,
         source_digest,
         destination_digest,
-        digest_schema: "plybridge-logical-v1-sha256".into(),
+        digest_schema: "plybridge-logical-v2-sha256".into(),
         policy,
         permitted_losses,
+        source_coverage,
     }
 }
 pub fn verify(
@@ -544,27 +751,28 @@ pub fn verify(
     policy: Policy,
     cancel: &Cancel,
 ) -> Result<Verification> {
-    if policy != Policy::Strict && destination_format != Format::Pgn {
-        return Err(fail("Entity ID loss consent is only valid for PGN output"));
-    }
+    validate_policy(source_format, destination_format, policy)?;
     let mut a = Logical::new();
     let mut losses = Losses::default();
-    visit(source, source_format, cancel, |mut r| {
+    let mut coverage = SourceCoverage::default();
+    visit_accounted(source, source_format, cancel, &mut coverage, |mut r| {
         project(&mut r, destination_format, policy, &mut losses, a.count + 1)?;
         a.add(&r)
     })?;
+    validate_coverage(&coverage, policy)?;
     let mut b = Logical::new();
     visit(destination, destination_format, cancel, |r| b.add(&r))?;
-    Ok(comparison(a, b, policy, losses))
+    Ok(comparison(a, b, policy, losses, coverage))
 }
 pub fn execute(plan: Plan, cancel: &Cancel, mut progress: impl FnMut(Progress)) -> Receipt {
     let start = Instant::now();
     let mut receipt = Receipt {
-        schema_version: 1,
+        schema_version: 2,
         plan,
         outcome: Outcome::Failed,
         written_records: 0,
         losses: Losses::default(),
+        source_coverage: SourceCoverage::default(),
         verification: None,
         errors: vec![],
         warnings: vec![],
@@ -625,7 +833,7 @@ fn execute_inner(
             Format::PlyByte => {
                 let db = NativeDatabase::create(
                     &staged,
-                    IndexOptions::COMPACT,
+                    ProfileOptions::COMPACT,
                     NativeOptions::default(),
                 )?;
                 let expected = db.snapshot_id()?;
@@ -642,7 +850,7 @@ fn execute_inner(
                         Ok(())
                     },
                     |push| {
-                        visit(&p.source, src, cancel, |r| {
+                        visit_accounted(&p.source, src, cancel, &mut receipt.source_coverage, |r| {
                             a.add(&r)?;
                             push(plybyte::Mutation::InsertRecord(r))
                         })
@@ -657,22 +865,30 @@ fn execute_inner(
                     .create_new(true)
                     .open(&staged)?;
                 let mut out = BufWriter::new(file);
-                visit(&p.source, src, cancel, |mut r| {
-                    project(&mut r, dst, p.policy, &mut receipt.losses, a.count + 1)?;
-                    pgn::write_pgn(&r.game, &mut out, cancel)?;
-                    a.add(&r)?;
-                    receipt.written_records = a.count;
-                    progress(Progress {
-                        phase: Phase::Writing,
-                        records: a.count,
-                    });
-                    Ok(())
-                })?;
+                visit_accounted(
+                    &p.source,
+                    src,
+                    cancel,
+                    &mut receipt.source_coverage,
+                    |mut r| {
+                        project(&mut r, dst, p.policy, &mut receipt.losses, a.count + 1)?;
+                        pgn::write_pgn(&r.game, &mut out, cancel)?;
+                        a.add(&r)?;
+                        receipt.written_records = a.count;
+                        progress(Progress {
+                            phase: Phase::Writing,
+                            records: a.count,
+                        });
+                        Ok(())
+                    },
+                )?;
                 out.flush()?;
                 out.get_ref().sync_all()?;
                 drop(out);
             }
+            _ => return Err(fail("Destination is read-only")),
         }
+        validate_coverage(&receipt.source_coverage, p.policy)?;
         let mut b = Logical::new();
         progress(Progress {
             phase: Phase::Verifying,
@@ -686,7 +902,13 @@ fn execute_inner(
             });
             Ok(())
         })?;
-        let v = comparison(a, b, p.policy, receipt.losses.clone());
+        let v = comparison(
+            a,
+            b,
+            p.policy,
+            receipt.losses.clone(),
+            receipt.source_coverage.clone(),
+        );
         let equal = v.equal;
         receipt.verification = Some(v);
         if !equal {
@@ -729,4 +951,107 @@ pub fn export_receipt(path: &Path, receipt: &Receipt) -> Result<()> {
     out.persist_noclobber(path)
         .map_err(|e| fail(e.error.to_string()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod provenance_digest_tests {
+    use super::*;
+    use chessdb::{metadata::SourceProvenance, query::Snapshot};
+    #[test]
+    fn scid_handle_namespace_is_the_only_normalized_provenance_fact() {
+        let cancel = Cancel::default();
+        let mut game = None;
+        pgn::read_pgn(b"1. e4 e5 *".as_slice(), &cancel, |g| {
+            game = Some(g);
+            Ok(())
+        })
+        .unwrap();
+        let game = game.unwrap();
+        let mut r = PlayableRecord {
+            attributes: RecordAttributes::authored(&game).unwrap(),
+            game,
+        };
+        let make = |namespace: &str,
+                    schema: &str,
+                    revision: u16,
+                    id: u64,
+                    bytes: &[u8],
+                    origin: Option<Snapshot>| {
+            let p = SourceProvenance::new(
+                namespace.to_owned(),
+                schema.to_owned(),
+                revision,
+                Some(GameId(id)),
+                bytes,
+            )
+            .unwrap();
+            if let Some(s) = origin {
+                p.with_origin(s)
+            } else {
+                p
+            }
+        };
+        let dig = |r: &PlayableRecord| {
+            let mut h = Logical::new();
+            h.add(r).unwrap();
+            h.finish().1
+        };
+        let epoch = Snapshot {
+            source: [1; 16],
+            generation: 0,
+        };
+        let other = Snapshot {
+            source: [2; 16],
+            generation: 0,
+        };
+        let next = Snapshot {
+            source: [2; 16],
+            generation: 1,
+        };
+        let known = |id, bytes, origin| {
+            Some(make(
+                "forceply.scidvault",
+                "si4-index",
+                1,
+                id,
+                bytes,
+                origin,
+            ))
+        };
+        r.attributes.provenance = known(7, b"raw", Some(epoch));
+        let a = dig(&r);
+        r.attributes.provenance = known(7, b"raw", Some(other));
+        assert_eq!(a, dig(&r));
+        for p in [
+            known(7, b"changed", Some(other)),
+            known(8, b"raw", Some(other)),
+            known(7, b"raw", None),
+            known(7, b"raw", Some(next)),
+            Some(make(
+                "forceply.scidvault",
+                "new-schema",
+                1,
+                7,
+                b"raw",
+                Some(other),
+            )),
+            Some(make(
+                "forceply.scidvault",
+                "si4-index",
+                2,
+                7,
+                b"raw",
+                Some(other),
+            )),
+        ] {
+            r.attributes.provenance = p;
+            assert_ne!(a, dig(&r));
+        }
+        r.attributes.provenance =
+            Some(make("other.source", "si4-index", 1, 7, b"raw", Some(epoch)));
+        let b = dig(&r);
+        r.attributes.provenance =
+            Some(make("other.source", "si4-index", 1, 7, b"raw", Some(other)));
+        assert_ne!(b, dig(&r));
+    }
 }

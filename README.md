@@ -18,6 +18,7 @@
 
 Status: M1 developer-preview foundation accepted at qualified production checkpoint 5e71a0b; M2 ChessBase read conversion is under development; direct native conversion and final driver qualification are not yet accepted. Real PGN/PlyByte conversion, inspection and logical verification are implemented in the shared native core and CLI; the GPUI desktop uses that core. See the [M1 product guide and qualification](docs/m1-product.md) for current evidence and limitations. Not a stable release.
 
+- [First preview capability and integrated comparison workbench](docs/first-preview.md)
 - [Architecture](docs/architecture.md)
 - [Product development roadmap](docs/roadmap.md)
 - [GUI toolkit decision](docs/gui-decision.md)

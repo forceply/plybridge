@@ -21,7 +21,7 @@ try:
     at.activate_test_bus()
     at.Atspi.init()
     with tempfile.TemporaryDirectory() as temp, (output / "desktop.log").open("w") as log:
-        dest = Path(temp) / "gui.plybyte"
+        dest = Path(temp) / "gui.pbyte"
         process = subprocess.Popen([str(desktop), str(fixture), str(dest)], stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         deadline = time.monotonic() + 35
         app = None
