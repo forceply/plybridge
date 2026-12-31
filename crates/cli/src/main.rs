@@ -500,7 +500,7 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                 println!(
                     "{:?}; exact portable verification: {}",
                     result.outcome,
-                    receipt
+                    result
                         .verification
                         .as_ref()
                         .is_some_and(|v| v.logical.equal)
