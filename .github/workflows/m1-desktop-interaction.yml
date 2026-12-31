@@ -7,7 +7,7 @@ on:
         type: string
         required: false
   push:
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/m1/desktop-extended.py', '.github/workflows/m1-desktop-interaction.yml']
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/m1/desktop-extended.py', 'drivers/brett/**', 'scripts/m1/brett-notices.py', '.github/workflows/m1-desktop-interaction.yml']
 permissions:
   contents: read
   actions: read
@@ -34,15 +34,19 @@ jobs:
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           cargo +1.100.1 build --locked -p plybridge-cli -p plybridge-desktop
+          cargo +1.100.1 build --locked --release --manifest-path drivers/brett/Cargo.toml
           mkdir -p results/linux-test
-          cp target/debug/plybridge target/debug/plybridge-desktop results/linux-test/
+          cp target/debug/plybridge target/debug/plybridge-desktop drivers/brett/target/release/brett-format-driver results/linux-test/
+          python scripts/m1/brett-notices.py drivers/brett results/linux-test/brett-notices
+          git rev-parse HEAD:drivers/brett > results/linux-test/brett-tree.txt
           git rev-parse HEAD > results/linux-test/commit.txt
           git hash-object Cargo.lock > results/linux-test/lock-git-blob.txt
           git hash-object crates/desktop/src/main.rs > results/linux-test/desktop-git-blob.txt
           git hash-object crates/conversion/src/lib.rs > results/linux-test/core-git-blob.txt
           git hash-object crates/cli/src/main.rs > results/linux-test/cli-git-blob.txt
           cd results/linux-test
-          sha256sum plybridge plybridge-desktop > SHA256SUMS
+          sha256sum plybridge plybridge-desktop brett-format-driver > SHA256SUMS
+          find brett-notices -type f -exec sha256sum {} + >> SHA256SUMS
           tar -czf ../linux-test.tar.gz .
       - name: Upload reusable Linux test executables
         if: inputs.source_run == ''
@@ -64,12 +68,13 @@ jobs:
           test "$(cat results/linux-test/desktop-git-blob.txt)" = "$(git hash-object crates/desktop/src/main.rs)"
           test "$(cat results/linux-test/core-git-blob.txt)" = "$(git hash-object crates/conversion/src/lib.rs)"
           test "$(cat results/linux-test/cli-git-blob.txt)" = "$(git hash-object crates/cli/src/main.rs)"
+          test "$(cat results/linux-test/brett-tree.txt)" = "$(git rev-parse HEAD:drivers/brett)"
           cd results/linux-test
           sha256sum -c SHA256SUMS
       - name: Extended keyboard and native chooser qualification
         run: |
           mkdir -p results/extended
-          cp results/linux-test/{commit.txt,lock-git-blob.txt,desktop-git-blob.txt,core-git-blob.txt,cli-git-blob.txt} results/extended/
+          cp results/linux-test/{commit.txt,lock-git-blob.txt,desktop-git-blob.txt,core-git-blob.txt,cli-git-blob.txt,brett-tree.txt} results/extended/
           git rev-parse HEAD > results/extended/harness-commit.txt
           xvfb-run -a -s '-screen 0 1440x1000x24' dbus-run-session -- /usr/bin/python3 scripts/m1/desktop-extended.py results/linux-test/plybridge-desktop results/linux-test/plybridge results/extended
       - name: Upload actual extended evidence

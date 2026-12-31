@@ -66,6 +66,9 @@ jobs:
         run: |
           binary=target/debug/plybridge
           if [ "${{ runner.os }}" = Windows ]; then binary="$binary.exe"; fi
+          helper="$PWD/drivers/brett/target/release/brett-format-driver"
+          if [ "${{ runner.os }}" = Windows ]; then helper="$helper.exe"; fi
+          export PLYBRIDGE_TEST_BRETT="$helper"
           python scripts/m1/cli-smoke.py "$binary" results/m1
       - run: cargo +1.100.1 clippy --locked -p plybridge-desktop --all-targets -- -D warnings
       - run: cargo +1.100.1 build --locked -p plybridge-desktop

@@ -115,6 +115,7 @@ struct Workspace {
     restore_source_focus: bool,
     dark: bool,
     show_details: bool,
+    show_drivers: bool,
 }
 impl Workspace {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -144,6 +145,7 @@ impl Workspace {
             restore_source_focus: false,
             dark,
             show_details: false,
+            show_drivers: false,
         };
         // Optional local source argument for opening files and reproducible runtime tests.
         let mut args = std::env::args_os().skip(1);
@@ -181,6 +183,7 @@ impl Workspace {
         self.policy = core::Policy::Strict;
         self.cbtool = None;
         self.show_details = false;
+        self.show_drivers = false;
         self.table.update(cx, |t, cx| {
             t.delegate_mut().0.clear();
             t.refresh(cx);
@@ -1028,7 +1031,37 @@ impl Render for Workspace {
                     ),
             );
         }
-        if !busy && let Some(info) = &self.inspection {
+        if !busy
+            && self.inspection.as_ref().is_some_and(|i| {
+                matches!(
+                    i.driver.format,
+                    core::Format::Pgn
+                        | core::Format::ChessBase
+                        | core::Format::ChessBase2
+                        | core::Format::Scid3
+                        | core::Format::Scid4
+                )
+            })
+        {
+            actions = actions.child(
+                Button::new("more-drivers")
+                    .label(if self.show_drivers {
+                        "Hide more drivers"
+                    } else {
+                        "More drivers…"
+                    })
+                    .h(control_height)
+                    .aria_expanded(self.show_drivers)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_drivers = !this.show_drivers;
+                        cx.notify();
+                    })),
+            );
+        }
+        if !busy
+            && self.show_drivers
+            && let Some(info) = &self.inspection
+        {
             if info.driver.format == core::Format::Pgn && core::Format::Scid4.writable() {
                 actions = actions.child(
                     Button::new("compare-scid-writes")
@@ -1074,6 +1107,7 @@ impl Render for Workspace {
             }
         }
         if !busy
+            && self.show_drivers
             && self
                 .inspection
                 .as_ref()
@@ -1116,6 +1150,7 @@ impl Render for Workspace {
             );
         }
         if !busy
+            && self.show_drivers
             && self
                 .inspection
                 .as_ref()

@@ -1,5 +1,6 @@
 """Native CLI fixture smoke; no private files and no synthetic production path."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -89,3 +90,24 @@ with tempfile.TemporaryDirectory() as temp:
     assert len(query["cases"]) == 6
     assert all(c["full_membership_verified"] for c in query["cases"]), query
     (out / "cli-query-benchmark.json").write_text(json.dumps(query, indent=2) + "\n")
+
+# Actual separately compiled MIT helper path. No simulated driver output.
+if helper := os.environ.get("PLYBRIDGE_TEST_BRETT"):
+    with tempfile.TemporaryDirectory() as temp:
+        directory = Path(temp)
+        source = directory / "strict.pgn"
+        source.write_text('[Event "Synthetic Brett writer"]\n[Site "Lab"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 (1... c5 2. Nf3) 2. Nf3 Nc6 1-0\n', encoding="utf-8")
+        before = source.read_bytes()
+        reports = []
+        for format in ("cbh", "two-cbh", "si4"):
+            dest = directory / (format + "-folder")
+            receipt = run("brett-write", source, dest, "--destination-format", format, "--brett-writer", helper)
+            verification = run("verify-brett-write", source, dest, "--destination-format", format)
+            assert receipt["outcome"] == "completed" and verification["logical"]["equal"], receipt
+            assert source.read_bytes() == before
+            assert receipt["verification"]["target_coverage"]["games"] == 1
+            receipt["plan"]["source"] = source.name
+            receipt["plan"]["destination"] = dest.name
+            receipt["plan"]["helper"] = Path(helper).name
+            reports.append({"format": format, "receipt":receipt, "verification":verification})
+        (out / "cli-brett-write.json").write_text(json.dumps(reports, indent=2) + "\n")

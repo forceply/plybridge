@@ -220,6 +220,19 @@ try:
         wait(lambda: has("Representative query benchmark"), "Query-only results panel missing")
         checks["keyboard_query_benchmark"] = True
         screenshot("desktop-query-benchmark.png")
+        # Actual bundled standalone MIT helper, selected from the app's
+        # trusted test installation beside the desktop executable.
+        assert (desktop.parent / "brett-format-driver").is_file()
+        press("More drivers…")
+        press("Brett: write fresh CBH…")
+        brett = directory / "verified-cbh-folder"
+        dialog("Choose new verified Brett output folder name", brett)
+        wait(lambda: has("Brett writer Completed; exact portable verification passed."), "Brett GUI writer did not complete", 45)
+        result = json.loads(subprocess.check_output([str(cli), "--json", "verify-brett-write", str(si4_source), str(brett), "--destination-format", "cbh"], text=True))
+        assert result["logical"]["equal"] and result["logical"]["source_records"] == 1
+        checks["keyboard_brett_writer"] = True
+        screenshot("desktop-brett-writer.png")
+        press("Hide more drivers")
         # Application theme only, no system preference changes.
         if has("Dark appearance"):
             press("Dark appearance")
