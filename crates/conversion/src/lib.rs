@@ -7,6 +7,7 @@ mod native_sources;
 mod query_benchmark;
 mod reference_benchmark;
 mod si4_output;
+mod write_benchmark;
 pub use benchmark::{
     BenchmarkReport, BenchmarkStatus, DriverAdmission, benchmark_read, driver_registry,
 };
@@ -29,6 +30,7 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+pub use write_benchmark::benchmark_si4_write;
 
 /// Explicit native worker stack for GUI and CLI. Windows executable main stacks
 /// can be smaller than Rust test-thread stacks; native decoding and verification

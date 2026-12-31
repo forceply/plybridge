@@ -27,6 +27,7 @@ pub fn driver_registry() -> Vec<DriverAdmission> {
         ("scidvault-native","native","SI3/SI4/SI5 read; UTF-8 legacy text contract"),
         ("scidvault-si4-export",if crate::si4_output::available() {"native"} else {"unavailable"},"Fresh staged SI4 folder; strict portable facts, explicit counted native projection, atomic no-replace publication on supported filesystems"),
         ("official-scid","optional","Optional external GPL Scid PGN export comparison; user-selected trusted scidpgn; SI3/SI4 only, verified output"),
+        ("official-scid-write","optional","Optional independently installed trusted tkscid, fresh SI4 strict PGN verified end-to-end write comparison; disposable outputs"),
         ("pgn-extract","optional","Optional external GPL-3 PGN re-export; strict logical equality required; unsupported comment placement mismatches are not ranked"),
         ("oschess-cb-bridge","optional","Optional independently installed AGPL CBH/2CBH PGN export; actual verified conversion or reference benchmark with matching projected output; no CBH writer"),
         ("brett-chess","optional","Isolated MIT 0.3.5 driver; classic CBH/SI3/SI4/PGN export reference, 2CBH generation 0x26 and no annotation sidecar; actual admitted projected output must match"),

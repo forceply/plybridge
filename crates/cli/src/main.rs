@@ -84,6 +84,14 @@ enum Command {
         #[arg(long, default_value_t=3, value_parser=clap::value_parser!(u32).range(1..=9))]
         runs: u32,
     },
+    /// Verified fresh SI4 write comparison against a trusted installed tkscid.
+    BenchmarkWrite {
+        source: PathBuf,
+        #[arg(long)]
+        scid_writer_reference: PathBuf,
+        #[arg(long, default_value_t=3, value_parser=clap::value_parser!(u32).range(1..=9))]
+        runs: u32,
+    },
     /// Inspect a source with a bounded preview.
     Inspect {
         source: PathBuf,
@@ -289,6 +297,52 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                     .cases
                     .iter()
                     .any(|c| c.status == core::BenchmarkStatus::Invalid)
+                {
+                    2
+                } else {
+                    0
+                },
+            )
+        }
+        Command::BenchmarkWrite {
+            source,
+            scid_writer_reference,
+            runs,
+        } => {
+            let report = core::benchmark_si4_write(
+                &source,
+                &scid_writer_reference,
+                runs as usize,
+                cancel,
+                |p| {
+                    if p.records.is_multiple_of(4096) {
+                        eprintln!("{:?}: {} records", p.phase, p.records);
+                    }
+                },
+            )?;
+            if args.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report).expect("benchmark report")
+                );
+            } else {
+                println!("{}", report.operation);
+                for lane in &report.lanes {
+                    println!(
+                        "{}: {:?}; median {:?} s, {:?} records/s; {}",
+                        lane.driver,
+                        lane.status,
+                        lane.median_seconds,
+                        lane.records_per_second,
+                        lane.reason.as_deref().unwrap_or("verified equal work")
+                    );
+                }
+            }
+            Ok(
+                if report
+                    .lanes
+                    .iter()
+                    .any(|l| l.status == core::BenchmarkStatus::Invalid)
                 {
                     2
                 } else {

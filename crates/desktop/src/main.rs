@@ -270,6 +270,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.start_benchmark_selected(reference, None, window, cx);
+    }
+    fn start_benchmark_selected(
+        &mut self,
+        reference: Option<(core::ReferenceBackend, PathBuf)>,
+        writer: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy() {
             return;
         }
@@ -280,7 +289,9 @@ impl Workspace {
         let format = info.driver.format;
         self.benchmark_report = None;
         self.query_benchmark_report = None;
-        self.status = if reference.is_some() {
+        self.status = if writer.is_some() {
+            "Comparing verified fresh SI4 writes…"
+        } else if reference.is_some() {
             "Comparing verified PGN exports…"
         } else {
             "Benchmarking full logical read…"
@@ -297,7 +308,9 @@ impl Workspace {
                 let progress = |p| {
                     worker.lock().expect("mailbox").progress = Some(p);
                 };
-                let r = if let Some((backend, exe)) = reference {
+                let r = if let Some(exe) = writer {
+                    core::benchmark_si4_write(&source, &exe, 3, &cancel, progress)
+                } else if let Some((backend, exe)) = reference {
                     core::benchmark_export(&source, format, backend, &exe, 3, &cancel, progress)
                 } else {
                     core::benchmark_read(&source, format, 3, &cancel, progress)
@@ -875,6 +888,21 @@ impl Render for Workspace {
             );
         }
         if !busy && let Some(info) = &self.inspection {
+            if info.driver.format == core::Format::Pgn && core::Format::Scid4.writable() {
+                actions = actions.child(
+                    Button::new("compare-scid-writes")
+                        .label("Compare SCID writers…")
+                        .h(control_height)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .set_title("Select trusted installed Scid tkscid")
+                                .pick_file()
+                            {
+                                this.start_benchmark_selected(None, Some(path), window, cx);
+                            }
+                        })),
+                );
+            }
             let choice = match info.driver.format {
                 core::Format::Pgn => {
                     Some((core::ReferenceBackend::PgnExtract, "Compare PGN export…"))

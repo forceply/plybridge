@@ -1,0 +1,5 @@
+- [x] Implement shared strict verified writer benchmark and caller-selected Tcl adapter.
+- [x] Add CLI/desktop entry points and identity, exact count/digest/coverage/output size, lane status.
+- [x] Add synthetic failure/cancellation/bounds tests and optional official reference rich annotation test.
+- [ ] Compile, clippy and run exact tests including actual installed tkscid; record results.
+- [ ] Qualify target platform and actual GUI accessibility; owner review of candidate.
