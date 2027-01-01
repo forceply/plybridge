@@ -55,3 +55,19 @@ The CC0 source is [Lichess January 2013](https://database.lichess.org/standard/l
 | Native vs PGN-extract 26-09 | 1.992 s | 5.727 s | 2.88× |
 
 The separately measured first 50,000 **mixed** real records (including engine-evaluation comments) produced all 50,000 outputs in both independent tools but failed literal annotation digest equality. Both lanes remain invalid/unranked for that stricter mixed source, not evidence of corrupt moves. An eight-game diagnostic found Brett normalized numeric eval spelling such as `0.2` to `0.20`, while PGN-extract inserted linebreaks inside eval comments. A future separate structured-evaluation semantic projection must prove complete numeric and non-eval literal equivalence rather than replace strict fidelity. No 10M extrapolation.
+
+### First independently verified five-format suite: authored 100K
+
+The repeatable fixture generator emits 100,000 authored games with twelve original legal mainline templates, varied players/results/years, explicit completed results, no annotations, and no proprietary data. Source: 23,106,592 bytes, SHA-256 `4ffae8ec1a0a07ff7e81b3919c363bf6de0a7cc5f0ca7eb41540d2d46a16da45`; independently generated ordinal membership oracle SHA-256 `4e0daca8a9db77c8c605b0b781faa9ecf458148621fc65edf24f45470bd050a7`. All five admitted lanes matched the same complete ordered logical digest `d6760f400ba4571f6619f215df87c8919d470d76b2a9d955ba96ae4edfcf9974`, exact player/year/position/material/combined memberships and explorer aggregate. Original input remained byte-identical and owned scratch was empty after completion.
+
+One warmup and three rotating actual measurements per format, release CLI runtime revision 14965387ed1b9d67566c9ea2f172d53803d3459f with the separately built MIT helper correction at 1817523: 
+
+| Format | Persistent bytes (complete family) | Full logical read raw trials (seconds) | Median read (seconds) | Verified end-to-end build (seconds) |
+|---|---:|---:|---:|---:|
+| PGN | 23,106,592 | 1.820 / 2.493 / 1.456 | 1.820 | baseline |
+| PlyByte | 16,652,416 | 1.016 / 1.556 / 1.103 | 1.103 | 8.385 |
+| SCID4 | 6,576,651 | 0.942 / 1.370 / 1.006 | 1.006 | 4.058 |
+| Classic CBH | 6,659,840 | 1.464 / 1.320 / 1.635 | 1.464 | 12.880 |
+| 2CBH | 59,813,258 | 1.269 / 1.442 / 1.592 | 1.442 | 16.490 |
+
+These are measured complete portable read and SHA-256 workloads on a Linux cloud host, not isolated parser or OS-cold disk times. A preceding identical-source run had four valid lanes (PGN/PlyByte/SCID4/classic CBH medians 1.331/1.087/1.075/1.229 seconds); 2CBH was **invalid**, as the unmodified upstream MIT Brett writer assigned a real player as annotator on every game. Strict verification exposed the bug; the tracked correction now reserves a genuine empty annotator record, independently rejects deliberately injected false attribution, and was re-run without weakening admission. The two runs' variance prevents a universal speed ranking. PlyByte used 28% fewer bytes than PGN and its measured full-read median was 1.22–1.65× faster on this fixture; SI4 had smaller storage and a comparable/slightly faster read. In the fixed run, several indexed player, position, material and combined queries were faster through the CBH/2CBH and SI4 drivers; query timings are independently warmed, not paired speed rankings. The result is a truthful workload-specific comparison, not a claim of superior performance at 1M/10M or on annotated real data.
