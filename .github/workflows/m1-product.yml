@@ -11,14 +11,27 @@ on:
         required: false
         default: ''
         type: string
+      preview_platforms:
+        description: 'Native review platforms; Windows-only for a targeted review retry'
+        required: false
+        default: all
+        type: choice
+        options: [all, windows]
 permissions:
   contents: read
 concurrency:
-  group: m1-product-${{ github.ref }}-${{ github.sha }}-${{ github.event_name == 'workflow_dispatch' && inputs.preview_candidate_sha != '' && 'preview' || 'ordinary' }}
+  group: m1-product-${{ github.ref }}-${{ github.sha }}-${{ github.event_name == 'workflow_dispatch' && (inputs.preview_candidate_sha != '' || inputs.preview_platforms != 'all') && 'preview' || 'ordinary' }}
   cancel-in-progress: true
 jobs:
+  invalid_preview_request:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_candidate_sha == '' && inputs.preview_platforms != 'all' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo 'A targeted preview requires an exact candidate SHA.' >&2
+          exit 1
   product:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.preview_candidate_sha == '' }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.preview_candidate_sha == '' && inputs.preview_platforms == 'all') }}
     strategy:
       fail-fast: false
       matrix:
@@ -110,3 +123,4 @@ jobs:
     uses: ./.github/workflows/native-preview-package.yml
     with:
       candidate_sha: ${{ inputs.preview_candidate_sha }}
+      preview_platforms: ${{ inputs.preview_platforms }}
