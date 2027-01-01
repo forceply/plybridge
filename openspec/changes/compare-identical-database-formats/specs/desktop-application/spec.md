@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Dedicated same-corpus format comparison
-The desktop SHALL expose a first-class, equally prominent an accessible comparison mode alongside Convert, using the shared verified format-suite core without altering the conversion route.
+The desktop SHALL expose an accessible, first-class comparison mode equally prominent alongside Convert, using the shared verified format-suite core without altering the conversion route.
 
 #### Scenario: Independent workflow and explicit controls
 - **WHEN** the user selects Compare formats
