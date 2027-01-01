@@ -7,3 +7,5 @@
 - [ ] Update actual native keyboard/chooser/focus harness for real new semantic roles; preserve all current correctness gates.
 - [ ] Capture and critically evaluate each reachable state, ordinary/narrow, 100/200%, light/dark, actual native app and public hosted evidence. Iterate genuine visual issues.
 - [ ] Strict OpenSpec, fmt, Clippy, tests and exact cross-platform native qualification; user design acceptance before release. No board/edit/engine or release work in this change.
+
+- [ ] Finish current benchmark receipt action and atomic no-clobber shared native/CLI export; run exact read/query/independent export/write report parity, existing-file/source refusal, actual keyboard save/focus/current-result visual checks (source follow-up prepared; qualification pending).

@@ -1157,6 +1157,24 @@ fn execute_inner(
     result
 }
 pub fn export_receipt(path: &Path, receipt: &Receipt) -> Result<()> {
+    export_json_receipt(path, receipt)
+}
+
+/// Save the exact versioned read/export/write comparison report, including
+/// invalid/unavailable lane evidence, to a fresh file.
+pub fn export_benchmark_receipt(path: &Path, report: &BenchmarkReport) -> Result<()> {
+    export_json_receipt(path, report)
+}
+
+/// Save the exact versioned query report, including configuration, independent
+/// membership evidence and unranked failures, to a fresh file.
+pub fn export_query_benchmark_receipt(path: &Path, report: &QueryBenchmarkReport) -> Result<()> {
+    export_json_receipt(path, report)
+}
+
+/// Single no-clobber receipt publication path. Serialization, sync and
+/// temporary-file failures cannot leave a partially written final receipt.
+fn export_json_receipt(path: &Path, receipt: &impl Serialize) -> Result<()> {
     absent(path)?;
     let parent = path
         .parent()

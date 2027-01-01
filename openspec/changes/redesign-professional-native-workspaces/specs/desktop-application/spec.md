@@ -27,6 +27,12 @@ The desktop SHALL provide a consistent, responsive native-style shell for both c
 - **AND** the result SHALL present admitted and rejected formats together with actual scope and status, compact comparison rows, and detailed evidence on demand
 - **AND** no unverified or non-equivalent result SHALL be ranked or described as a universal winner.
 
+#### Scenario: Export current benchmark evidence
+- **WHEN** a native read, query, independent export or fresh-write benchmark returns a report
+- **THEN** the current result SHALL expose an explicitly named receipt action that saves the exact versioned benchmark report, including invalid/unavailable/scoped lanes and evidence, to a new local file without overwrite
+- **AND** prior conversion receipts and diagnostics SHALL remain accessible and distinctly labelled; prior success text SHALL NOT precede or masquerade as the current benchmark outcome
+- **AND** saving, cancellation or failure SHALL NOT replace the current operation's identity with a prior result, and receipt feedback SHALL have a separate accessible status.
+
 ### Requirement: Adaptive accessible workspace and verified quality
 
 The desktop SHALL maintain responsive interaction and native accessibility across supported display sizes, text scales, and themes, with actual visual and accessibility qualification distinct from core correctness.

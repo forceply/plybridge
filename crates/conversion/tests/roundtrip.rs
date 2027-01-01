@@ -489,3 +489,23 @@ fn incorrect_explicit_move_indicators_never_publish() {
         assert!(!b.exists());
     }
 }
+
+#[test]
+fn benchmark_receipt_retains_exact_report_and_never_replaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.pgn");
+    fixture(&source);
+    let before = fs::read(&source).unwrap();
+    let report = benchmark_read(&source, Format::Pgn, 1, &Cancel::default(), |_| {}).unwrap();
+    let destination = dir.path().join("read-benchmark.json");
+    export_benchmark_receipt(&destination, &report).unwrap();
+    let bytes = fs::read(&destination).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        serde_json::to_value(&report).unwrap()
+    );
+    assert!(export_benchmark_receipt(&source, &report).is_err());
+    assert_eq!(fs::read(&source).unwrap(), before);
+    assert!(export_benchmark_receipt(&destination, &report).is_err());
+    assert_eq!(fs::read(&destination).unwrap(), bytes);
+}

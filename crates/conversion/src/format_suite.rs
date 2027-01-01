@@ -17,7 +17,6 @@ use chessdb::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -944,18 +943,7 @@ fn run_suite(
 /// Export only the local result receipt, atomically create a new destination.
 /// Never truncate a user-selected existing file.
 pub fn export_format_suite_receipt(path: &Path, report: &FormatSuiteReport) -> Result<()> {
-    crate::absent(path)?;
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    serde_json::to_writer_pretty(&mut file, report).map_err(|e| fail(e.to_string()))?;
-    file.write_all(b"\n")?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(path)
-        .map_err(|e| fail(e.error.to_string()))?;
-    Ok(())
+    crate::export_json_receipt(path, report)
 }
 
 #[cfg(test)]

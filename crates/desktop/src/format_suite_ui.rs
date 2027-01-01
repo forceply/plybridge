@@ -157,7 +157,12 @@ fn query_metric(case: Option<&core::FormatSuiteQueryCase>) -> String {
                     && t.is_finite()
                     && t >= 0. =>
             {
-                format!("{} · {}", status_name(case.status), seconds(Some(t)))
+                let status = if case.status == core::BenchmarkStatus::Scoped {
+                    "Scoped"
+                } else {
+                    status_name(case.status)
+                };
+                format!("{status} · {}", seconds(Some(t)))
             }
             _ => status_name(case.status).into(),
         },
@@ -1081,7 +1086,10 @@ impl Workspace {
             .gap_2()
             .child(heading("suite-query-overview-heading", "Query results"))
             .child(Label::new("Median count / statistics time").id("suite-query-timing-scope"))
-            .child(Label::new("Queries — independently timed; not ranked").id("suite-query-scope"));
+            .child(
+                Label::new("Queries — independently timed; not ranked. Scoped = limited verified work; see comparison evidence.")
+                    .id("suite-query-scope"),
+            );
         if let Some(first) = report.lanes.first() {
             if wide_summary {
                 let mut heads = TableRow::new().child(
@@ -1382,7 +1390,7 @@ mod tests {
         case.status = core::BenchmarkStatus::Scoped;
         assert_eq!(
             query_metric(Some(&case)),
-            "Verified limited scope · 1.000 ms"
+            "Scoped · 1.000 ms"
         );
         for status in [
             core::BenchmarkStatus::Invalid,

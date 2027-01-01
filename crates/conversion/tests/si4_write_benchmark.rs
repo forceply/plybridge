@@ -1,4 +1,4 @@
-use plybridge_conversion::{BenchmarkStatus, Cancel, benchmark_si4_write};
+use plybridge_conversion::{BenchmarkStatus, Cancel, benchmark_si4_write, export_benchmark_receipt};
 use std::{fs, path::Path};
 
 const RICH: &str = concat!(
@@ -63,6 +63,17 @@ fn bogus_success_or_mutating_reference_is_never_ranked() {
         assert_eq!(b.lanes[0].status, BenchmarkStatus::Valid, "{b:?}");
         assert_eq!(b.lanes[1].status, BenchmarkStatus::Invalid, "{b:?}");
         assert!(b.lanes[1].median_seconds.is_none() && b.lanes[1].trials.is_empty());
+        // Even invalid independent writer lanes are exported exactly, never
+        // converted to speed claims or silently omitted.
+        let path = dir.path().join(format!("{name}-receipt.json"));
+        export_benchmark_receipt(&path, &b).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            serde_json::to_value(&b).unwrap()
+        );
+        assert!(export_benchmark_receipt(&path, &b).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
         assert_eq!(fs::read_to_string(&source).unwrap(), RICH);
     }
 }

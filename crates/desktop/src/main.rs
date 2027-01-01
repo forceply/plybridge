@@ -167,6 +167,10 @@ struct Workspace {
     brett_receipt: Option<core::BrettWriteReceipt>,
     benchmark_report: Option<core::BenchmarkReport>,
     query_benchmark_report: Option<core::QueryBenchmarkReport>,
+    latest_benchmark: bool,
+    benchmark_status: Option<String>,
+    benchmark_receipt_status: Option<String>,
+    benchmark_receipt_focus: FocusHandle,
     target: core::Format,
     cbtool: Option<PathBuf>,
     status: String,
@@ -217,6 +221,10 @@ impl Workspace {
             brett_receipt: None,
             benchmark_report: None,
             query_benchmark_report: None,
+            latest_benchmark: false,
+            benchmark_status: None,
+            benchmark_receipt_status: None,
+            benchmark_receipt_focus: cx.focus_handle(),
             target: core::Format::Pgn,
             cbtool: None,
             status: "Open a local chess database.".into(),
@@ -277,6 +285,9 @@ impl Workspace {
             if self.mode == WorkspaceMode::Compare {
                 self.suite_status = status;
             } else {
+                if self.latest_benchmark {
+                    self.benchmark_status = Some(status.clone());
+                }
                 self.status = status;
             }
             cx.notify();
@@ -301,6 +312,9 @@ impl Workspace {
         self.brett_receipt = None;
         self.benchmark_report = None;
         self.query_benchmark_report = None;
+        self.latest_benchmark = false;
+        self.benchmark_status = None;
+        self.benchmark_receipt_status = None;
         self.policy = core::Policy::Strict;
         self.cbtool = None;
         self.show_details = false;
@@ -364,6 +378,9 @@ impl Workspace {
         self.brett_receipt = None;
         self.benchmark_report = None;
         self.query_benchmark_report = None;
+        self.latest_benchmark = false;
+        self.benchmark_status = None;
+        self.benchmark_receipt_status = None;
         let cbtool = self.cbtool.clone();
         self.status = if cbtool.is_some() {
             "Starting independent CBTool conversion…"
@@ -460,6 +477,9 @@ impl Workspace {
         self.brett_receipt = None;
         self.benchmark_report = None;
         self.query_benchmark_report = None;
+        self.latest_benchmark = false;
+        self.benchmark_status = None;
+        self.benchmark_receipt_status = None;
         self.status = "Starting explicit strict Brett writer…".into();
         let cancel = core::Cancel::default();
         self.operation_progress = Default::default();
@@ -508,6 +528,8 @@ impl Workspace {
         let format = info.driver.format;
         self.benchmark_report = None;
         self.query_benchmark_report = None;
+        self.latest_benchmark = true;
+        self.benchmark_receipt_status = None;
         self.status = if writer.is_some() {
             "Comparing verified fresh SI4 writes…"
         } else if reference.is_some() {
@@ -516,6 +538,7 @@ impl Workspace {
             "Benchmarking full logical read…"
         }
         .into();
+        self.benchmark_status = Some(self.status.clone());
         let cancel = core::Cancel::default();
         self.operation_progress = Default::default();
         self.cancel = Some(cancel.clone());
@@ -540,6 +563,7 @@ impl Workspace {
         if let Err(e) = spawned {
             self.cancel = None;
             self.status = format!("Cannot start benchmark: {e}");
+            self.benchmark_status = Some(self.status.clone());
             cx.notify();
             return;
         }
@@ -556,7 +580,10 @@ impl Workspace {
         let format = info.driver.format;
         self.benchmark_report = None;
         self.query_benchmark_report = None;
+        self.latest_benchmark = true;
+        self.benchmark_receipt_status = None;
         self.status = "Verifying representative database queries…".into();
+        self.benchmark_status = Some(self.status.clone());
         let cancel = core::Cancel::default();
         self.operation_progress = Default::default();
         self.cancel = Some(cancel.clone());
@@ -579,6 +606,7 @@ impl Workspace {
         if let Err(e) = spawned {
             self.cancel = None;
             self.status = format!("Cannot start query benchmark: {e}");
+            self.benchmark_status = Some(self.status.clone());
             cx.notify();
             return;
         }
@@ -615,6 +643,9 @@ impl Workspace {
                         if this.mode == WorkspaceMode::Compare {
                             this.suite_status = status;
                         } else {
+                            if this.latest_benchmark {
+                                this.benchmark_status = Some(status.clone());
+                            }
                             this.status = status;
                         }
                     }
@@ -742,6 +773,9 @@ impl Workspace {
                                     format!("Format comparison failed: {e}")
                                 };
                             }
+                        }
+                        if this.mode == WorkspaceMode::Convert && this.latest_benchmark {
+                            this.benchmark_status = Some(this.status.clone());
                         }
                     }
                     if first || changed || done {
@@ -1009,7 +1043,7 @@ impl Render for Workspace {
                     .border_1()
                     .border_color(cx.theme().border)
                     .bg(cx.theme().muted)
-                    .child(Icon::new(gpui_kit::assets::IconName::ChartBar).size(px(38. * scale)))
+                    .child(Icon::new(IconName::FileText).size(px(38. * scale)))
                     .child(
                         Label::new("Benchmark databases")
                             .id("compare-empty-title")
@@ -1022,6 +1056,7 @@ impl Render for Workspace {
                         reveal.wrap(
                             Button::new("welcome-compare")
                                 .label("Compare database formats")
+                                .icon(IconName::FileText)
                                 .large()
                                 .h(px(58. * scale))
                                 .w_full()
@@ -1379,17 +1414,16 @@ impl Render for Workspace {
             technical = technical
                 .child(Label::new(format!("Output: {message}")).id(("destination-detail", index)));
         }
-        let benchmark_failure = self.status.starts_with("Benchmark failed:")
-            || self.status.starts_with("Query benchmark failed:");
-        let newer_benchmark = self.benchmark_report.is_some()
-            || self.query_benchmark_report.is_some()
-            || benchmark_failure;
+        // A benchmark remains the current operation even if cancelled,
+        // failed to start, or reports zero admitted lanes.
+        let newer_benchmark = self.latest_benchmark;
         let has_result = self.receipt.is_some()
             || self.brett_receipt.is_some()
             || self.benchmark_report.is_some()
             || self.query_benchmark_report.is_some()
-            || benchmark_failure;
+            || newer_benchmark;
         let mut details = div().v_flex().gap_2();
+        let mut has_prior_notices = false;
         if let Some(r) = &self.receipt {
             if let Some(e) = &r.external_execution {
                 technical = technical.child(Label::new(format!(
@@ -1405,6 +1439,7 @@ impl Render for Workspace {
                 {
                     continue;
                 }
+                has_prior_notices = true;
                 details = details.child(Label::new(message.clone()).id(("receipt-error", index)));
             }
             for (index, warning) in r.warnings.iter().enumerate() {
@@ -1415,6 +1450,7 @@ impl Render for Workspace {
                     technical =
                         technical.child(Label::new(warning.clone()).id(("plan-note", index)));
                 } else {
+                    has_prior_notices = true;
                     details =
                         details.child(Label::new(warning.clone()).id(("receipt-warning", index)));
                 }
@@ -1423,6 +1459,7 @@ impl Render for Workspace {
                 technical = technical.child(Label::new(example.clone()).id(("loss-detail", index)));
             }
             if let Some(residue) = &r.staging_residue {
+                has_prior_notices = true;
                 details = details.child(Label::new(format!(
                     "Staging residue: {}",
                     residue.display()
@@ -1481,10 +1518,12 @@ impl Render for Workspace {
                 details = details.child(brett_summary);
             }
             for (i, message) in r.errors.iter().chain(&r.warnings).enumerate() {
+                has_prior_notices = true;
                 details =
                     details.child(Label::new(message.clone()).id(("brett-receipt-message", i)));
             }
             if let Some(residue) = &r.staging_residue {
+                has_prior_notices = true;
                 details = details.child(Label::new(format!(
                     "Staging residue: {}",
                     residue.display()
@@ -1494,6 +1533,11 @@ impl Render for Workspace {
                 technical = technical.child(Label::new(format!("Brett helper SHA-256 {hash}")));
             }
         }
+        let prior_notices = if newer_benchmark && has_prior_notices {
+            Some(std::mem::replace(&mut details, div().v_flex().gap_2()))
+        } else {
+            None
+        };
         if let Some(r) = &self.benchmark_report {
             details = details.child(Label::new(r.operation.clone()).font_semibold());
             details = details.child(Label::new(format!(
@@ -1525,11 +1569,23 @@ impl Render for Workspace {
                 )));
             }
             for (index, lane) in r.lanes.iter().enumerate() {
+                let admitted = matches!(
+                    lane.status,
+                    core::BenchmarkStatus::Valid | core::BenchmarkStatus::Scoped
+                );
                 let mut measurement = match (lane.median_seconds, lane.records_per_second) {
-                    (Some(s), Some(rate)) => format!("{s:.3} s · {rate:.0} records/s"),
+                    (Some(s), Some(rate))
+                        if admitted
+                            && s.is_finite()
+                            && s >= 0.
+                            && rate.is_finite()
+                            && rate >= 0. =>
+                    {
+                        format!("{s:.3} s · {rate:.0} records/s")
+                    }
                     _ => "Not ranked".into(),
                 };
-                if let Some(bytes) = lane.trials.first().and_then(|t| t.output_bytes) {
+                if admitted && let Some(bytes) = lane.trials.first().and_then(|t| t.output_bytes) {
                     measurement.push_str(&format!(" · {:.2} MiB output", bytes as f64 / 1048576.));
                 }
                 let status = match lane.status {
@@ -1671,6 +1727,75 @@ impl Render for Workspace {
                 queries = queries.child(row);
             }
             details = details.child(queries);
+        }
+        if !busy && (self.benchmark_report.is_some() || self.query_benchmark_report.is_some()) {
+            let query = self.query_benchmark_report.is_some();
+            details = details.child(
+                reveal.wrap(
+                    Button::new("benchmark-receipt")
+                        .label(if query {
+                            "Save query benchmark receipt…"
+                        } else {
+                            "Save benchmark receipt…"
+                        })
+                        .icon(IconName::FileText)
+                        .h(control_height)
+                        .track_focus(&self.benchmark_receipt_focus)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let path = rfd::FileDialog::new()
+                                .set_title("PlyBridge — Save benchmark receipt")
+                                .set_parent(window)
+                                .add_filter("JSON receipt", &["json"])
+                                .set_file_name(if query {
+                                    "query-benchmark.json"
+                                } else {
+                                    "benchmark.json"
+                                })
+                                .save_file();
+                            this.benchmark_receipt_focus.focus(window, cx);
+                            if let Some(path) = path {
+                                let saved = if query {
+                                    this.query_benchmark_report
+                                        .as_ref()
+                                        .map(|r| core::export_query_benchmark_receipt(&path, r))
+                                } else {
+                                    this.benchmark_report
+                                        .as_ref()
+                                        .map(|r| core::export_benchmark_receipt(&path, r))
+                                };
+                                if let Some(saved) = saved {
+                                    this.benchmark_receipt_status = Some(match saved {
+                                        Ok(()) => "Benchmark receipt saved.".into(),
+                                        Err(e) => format!("Receipt export failed: {e}"),
+                                    });
+                                    cx.notify();
+                                }
+                            }
+                        })),
+                ),
+            );
+        }
+        if let Some(message) = &self.benchmark_receipt_status {
+            details = details.child(
+                LiveRegion::new("benchmark-receipt-status", message.clone()).font_semibold(),
+            );
+        }
+        if let Some(notices) = prior_notices {
+            details = details.child(
+                div()
+                    .id("prior-operation-notices")
+                    .v_flex()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .pt_3()
+                    .child(
+                        Label::new("Earlier output notices")
+                            .id("prior-operation-notices-heading")
+                            .font_semibold(),
+                    )
+                    .child(notices),
+            );
         }
         if let Some(r) = &self.receipt {
             let previous = div().v_flex().gap_1().child(Label::new(format!(
@@ -1941,7 +2066,11 @@ impl Render for Workspace {
             actions = actions.child(
                 reveal.wrap(
                     Button::new("brett-receipt")
-                        .label("Export Brett receipt")
+                        .label(if newer_benchmark {
+                            "Export earlier Brett receipt"
+                        } else {
+                            "Export Brett receipt"
+                        })
                         .h(control_height)
                         .on_click(cx.listener(|this, _, window, cx| {
                             if let Some(path) = rfd::FileDialog::new()
@@ -1951,10 +2080,15 @@ impl Render for Workspace {
                                 .save_file()
                                 && let Some(receipt) = &this.brett_receipt
                             {
-                                this.status = match core::export_brett_receipt(&path, receipt) {
+                                let message = match core::export_brett_receipt(&path, receipt) {
                                     Ok(()) => "Brett receipt exported.".into(),
                                     Err(e) => format!("Receipt export failed: {e}"),
                                 };
+                                if this.latest_benchmark {
+                                    this.benchmark_receipt_status = Some(message);
+                                } else {
+                                    this.status = message;
+                                }
                                 cx.notify();
                             }
                         })),
@@ -1965,7 +2099,11 @@ impl Render for Workspace {
             actions = actions.child(
                 reveal.wrap(
                     Button::new("receipt")
-                        .label("Export receipt")
+                        .label(if newer_benchmark {
+                            "Export earlier conversion receipt"
+                        } else {
+                            "Export receipt"
+                        })
                         .h(control_height)
                         .track_focus(&self.receipt_focus)
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -1978,10 +2116,15 @@ impl Render for Workspace {
                             if let Some(path) = path
                                 && let Some(receipt) = &this.receipt
                             {
-                                this.status = match core::export_receipt(&path, receipt) {
+                                let message = match core::export_receipt(&path, receipt) {
                                     Ok(()) => "Receipt exported.".into(),
                                     Err(e) => format!("Receipt export failed: {e}"),
                                 };
+                                if this.latest_benchmark {
+                                    this.benchmark_receipt_status = Some(message);
+                                } else {
+                                    this.status = message;
+                                }
                                 cx.notify();
                             }
                         })),
@@ -2299,7 +2442,7 @@ impl Render for Workspace {
             && self.destination.is_some()
             && !already_published
             && let Some(error) = route_error
-            && !self.status.contains(&error.to_string())
+            && (newer_benchmark || !self.status.contains(&error.to_string()))
         {
             inspector = inspector
                 .child(Label::new(format!("Cannot start: {error}")).id("route-preflight-error"));
@@ -2390,8 +2533,14 @@ impl Render for Workspace {
             result = result.child(outcome);
         }
         if has_result {
-            result = result
-                .child(LiveRegion::new("conversion-status", self.status.clone()).font_semibold());
+            let current_status = if newer_benchmark {
+                self.benchmark_status.as_ref().unwrap_or(&self.status)
+            } else {
+                &self.status
+            };
+            result = result.child(
+                LiveRegion::new("conversion-status", current_status.clone()).font_semibold(),
+            );
         }
         result = result.child(details);
         let shown = info.preview.len();

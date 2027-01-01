@@ -560,6 +560,45 @@ def assert_visible_toolbar_icons(name, appearance):
     checks.setdefault("toolbar_visible_ink", []).append({"screenshot":name, "buttons":observed})
 
 
+def assert_welcome_task_icons(name):
+    # The actual aa7e452 welcome image had 499 contrasting pixels in
+    # the Convert glyph and zero in the corresponding Compare glyph.
+    # Locate both title labels and inspect the same icon-only region above
+    # each title in the actual 100% desktop screenshot (not whole card).
+    expected = ("Convert chess databases", "Benchmark databases")
+    def painted():
+        data, accessibles = at.tree(app)
+        width, height = window_size()
+        boxes = {}
+        for item, node in zip(data, accessibles):
+            if item["name"] not in expected or item["role"] != "label":
+                continue
+            component = node.get_component_iface()
+            if component is None:
+                continue
+            r = component.get_extents(at.Atspi.CoordType.WINDOW)
+            if r.x >= 0 and r.y >= 54 and r.x + 42 <= width:
+                boxes[item["name"]] = (r.x, r.y)
+        if len(boxes) != 2:
+            return None
+        screenshot(name)
+        observed = {}
+        with Image.open(out / name) as frame:
+            if frame.size != (width, height):
+                return None
+            for label, (x, y) in boxes.items():
+                crop = frame.crop((x, y - 52, x + 42, y - 8)).convert("L")
+                pixels = sorted(crop.getdata())
+                background = pixels[len(pixels)//2]
+                ink = sum(abs(value-background) >= 45 for value in pixels)
+                if ink < 24:
+                    return None
+                observed[label] = {"x": x, "y": y, "contrast_pixels": ink}
+        return observed
+    checks["welcome_task_visible_icons"] = wait(
+        painted, "One welcome task glyph is blank or not visible", 6)
+
+
 def assert_filled_success_badge(name, dark, scale):
     # Actual paint check: the locked toolkit Label overrides a Tag's text
     # color, so testing palette arithmetic alone missed white-on-green text.
@@ -650,6 +689,7 @@ try:
         assert not has("Choose destination…") and not has("Start conversion") and not has("Source game preview"), "Inactive conversion controls in welcome state"
         checks["empty_source_first"] = True
         assert_visible_toolbar_icons("desktop-welcome.png", "Dark appearance")
+        assert_welcome_task_icons("desktop-welcome.png")
         # New welcome task is a real second entry point, not decorative copy.
         assert enabled_button("Compare database formats")
         press("Compare database formats")
@@ -841,6 +881,17 @@ try:
         press("Hide technical details")
         checks["keyboard_query_benchmark"] = True
         screenshot("desktop-query-benchmark.png")
+        assert has("Export earlier conversion receipt") and has("Save query benchmark receipt…"), "Current and earlier receipt actions are ambiguous"
+        query_receipt = directory / "desktop-query-report.json"
+        press("Save query benchmark receipt…")
+        dialog("Save benchmark receipt", query_receipt)
+        wait(lambda: has("Benchmark receipt saved.") and query_receipt.is_file(), "Query receipt not saved")
+        wait(lambda: "Save query benchmark receipt…" in focused(), "Query receipt chooser focus not restored")
+        query_report = json.loads(query_receipt.read_text())
+        assert len(query_report["cases"]) == 6 and all(c["full_membership_verified"] for c in query_report["cases"])
+        assert has("Query benchmark complete: 6 of 6 workloads verified"), "Save action replaced current benchmark identity"
+        checks["keyboard_query_receipt"] = True
+        screenshot("desktop-query-benchmark-saved.png")
         # Actual bundled standalone MIT helper, selected from the app's
         # trusted test installation beside the desktop executable.
         assert (desktop.parent / "brett-format-driver").is_file()
@@ -874,6 +925,17 @@ try:
         assert not has("Not equivalent / failed") and not has("Not ranked")
         checks["keyboard_bundled_brett_benchmark"] = True
         screenshot("desktop-brett-benchmark.png")
+        compare_receipt = directory / "desktop-brett-export-report.json"
+        press("Save benchmark receipt…")
+        dialog("Save benchmark receipt", compare_receipt)
+        wait(lambda: has("Benchmark receipt saved.") and compare_receipt.is_file(), "Comparison receipt not saved")
+        wait(lambda: "Save benchmark receipt…" in focused(), "Comparison receipt chooser focus not restored")
+        exported = json.loads(compare_receipt.read_text())
+        assert exported["reference_records"] == 1 and len(exported["lanes"]) == 2
+        assert all(lane["status"] == "valid" and lane["trials"] for lane in exported["lanes"])
+        assert has("Benchmark completed: 1 record; 2 measured driver lanes."), "Save action replaced comparison identity"
+        checks["keyboard_comparison_receipt"] = True
+        screenshot("desktop-brett-benchmark-saved.png")
         press("Hide more drivers")
         # Application theme only, no system preference changes.
         if has("Dark appearance"):

@@ -769,18 +769,7 @@ pub fn execute_brett_write(
 
 /// Export the exact writer receipt to a fresh file without replacing it.
 pub fn export_brett_receipt(path: &Path, receipt: &BrettWriteReceipt) -> Result<()> {
-    absent(path)?;
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut out = tempfile::NamedTempFile::new_in(parent)?;
-    serde_json::to_writer_pretty(&mut out, receipt).map_err(|e| fail(e.to_string()))?;
-    out.write_all(b"\n")?;
-    out.as_file().sync_all()?;
-    out.persist_noclobber(path)
-        .map_err(|e| fail(e.error.to_string()))?;
-    Ok(())
+    crate::export_json_receipt(path, receipt)
 }
 
 #[cfg(test)]

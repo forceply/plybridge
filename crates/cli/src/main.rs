@@ -82,6 +82,9 @@ enum Command {
         /// Trusted isolated MIT Brett format helper: verified export comparison.
         #[arg(long, conflicts_with_all=["scid_reference","pgn_reference","cbtool_reference"])]
         brett_reference: Option<PathBuf>,
+        /// Save the complete versioned report to a new file, without overwrite.
+        #[arg(long)]
+        receipt: Option<PathBuf>,
     },
     /// Benchmark verified player, year, material, position and opening queries.
     QueryBenchmark {
@@ -103,6 +106,9 @@ enum Command {
         membership_limit: u64,
         #[arg(long, default_value_t=3, value_parser=clap::value_parser!(u32).range(1..=9))]
         runs: u32,
+        /// Save the complete versioned report to a new file, without overwrite.
+        #[arg(long)]
+        receipt: Option<PathBuf>,
     },
     /// Compare the same verified authored PGN sample across database formats.
     BenchmarkFormats {
@@ -153,6 +159,9 @@ enum Command {
         scid_writer_reference: PathBuf,
         #[arg(long, default_value_t=3, value_parser=clap::value_parser!(u32).range(1..=9))]
         runs: u32,
+        /// Save the complete versioned report to a new file, without overwrite.
+        #[arg(long)]
+        receipt: Option<PathBuf>,
     },
     /// Inspect a source with a bounded preview.
     Inspect {
@@ -412,6 +421,7 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             pgn_reference,
             cbtool_reference,
             brett_reference,
+            receipt,
         } => {
             let selected = format(&source, source_format)?;
             let progress = |p: core::Progress| {
@@ -437,6 +447,9 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             } else {
                 core::benchmark_read(&source, selected, runs as usize, cancel, progress)?
             };
+            if let Some(path) = receipt {
+                core::export_benchmark_receipt(&path, &report)?;
+            }
             if args.json {
                 println!(
                     "{}",
@@ -475,6 +488,7 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             page_size,
             membership_limit,
             runs,
+            receipt,
         } => {
             let mut config = core::QueryBenchmarkConfig {
                 player,
@@ -498,6 +512,9 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                     }
                 },
             )?;
+            if let Some(path) = receipt {
+                core::export_query_benchmark_receipt(&path, &report)?;
+            }
             if args.json {
                 println!(
                     "{}",
@@ -616,6 +633,7 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
             source,
             scid_writer_reference,
             runs,
+            receipt,
         } => {
             let report = core::benchmark_si4_write(
                 &source,
@@ -628,6 +646,9 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                     }
                 },
             )?;
+            if let Some(path) = receipt {
+                core::export_benchmark_receipt(&path, &report)?;
+            }
             if args.json {
                 println!(
                     "{}",

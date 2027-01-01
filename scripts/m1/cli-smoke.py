@@ -47,7 +47,13 @@ with tempfile.TemporaryDirectory() as temp:
         preview = run("inspect", source)
         result = run("convert", source, destination, "--allow-native-projection")
         verification = run("verify", source, destination, "--allow-native-projection")
-        comparison = run("benchmark", source, "--runs", 1)
+        benchmark_receipt = directory / f"native-read-{count}-{source.suffix[1:]}.json"
+        comparison = run("benchmark", source, "--runs", 1, "--receipt", benchmark_receipt)
+        assert json.loads(benchmark_receipt.read_text()) == comparison
+        saved = benchmark_receipt.read_bytes()
+        denied = subprocess.run([str(binary), "--json", "benchmark", str(source), "--runs", "1",
+                                 "--receipt", str(benchmark_receipt)], capture_output=True, text=True)
+        assert denied.returncode != 0 and benchmark_receipt.read_bytes() == saved
         assert result["outcome"] == "completed" and result["written_records"] == count
         assert verification["equal"] and verification["source_records"] == count
         assert comparison["reference_records"] == count
@@ -86,7 +92,13 @@ with tempfile.TemporaryDirectory() as temp:
     result["plan"]["source"] = source.name
     result["plan"]["destination"] = dest.name
     (out / "cli-scid4-family.json").write_text(json.dumps({"conversion": result, "verify_folder": by_folder, "verify_index": by_index, "existing_refused": True}, indent=2) + "\n")
-    query = run("query-benchmark", dest / "database.si4", "--runs", 1)
+    query_receipt = directory / "query-report.json"
+    query = run("query-benchmark", dest / "database.si4", "--runs", 1, "--receipt", query_receipt)
+    assert json.loads(query_receipt.read_text()) == query
+    saved = query_receipt.read_bytes()
+    denied = subprocess.run([str(binary), "--json", "query-benchmark", str(dest / "database.si4"),
+                             "--runs", "1", "--receipt", str(query_receipt)], capture_output=True, text=True)
+    assert denied.returncode != 0 and query_receipt.read_bytes() == saved
     assert len(query["cases"]) == 6
     assert all(c["full_membership_verified"] for c in query["cases"]), query
     (out / "cli-query-benchmark.json").write_text(json.dumps(query, indent=2) + "\n")
@@ -111,3 +123,30 @@ if helper := os.environ.get("PLYBRIDGE_TEST_BRETT"):
             receipt["plan"]["helper"] = Path(helper).name
             reports.append({"format": format, "receipt":receipt, "verification":verification})
         (out / "cli-brett-write.json").write_text(json.dumps(reports, indent=2) + "\n")
+
+# Actual CLI writer-comparison receipt path also exports a failed independent
+# lane. An owned synthetic nonwriter is intentionally invalid, not a claimed
+# competitor; the native lane still executes and is independently verified.
+if os.name == "posix":
+    with tempfile.TemporaryDirectory() as temp:
+        directory = Path(temp)
+        source = directory / "writer-source.pgn"
+        source.write_text('[Event "Synthetic invalid writer receipt"]\n[Site "Lab"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 1-0\n', encoding="utf-8")
+        before = source.read_bytes()
+        fake = directory / "invalid-writer"
+        fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake.chmod(0o700)
+        receipt = directory / "writer-report.json"
+        args = [str(binary), "--json", "benchmark-write", str(source),
+                "--scid-writer-reference", str(fake), "--runs", "1", "--receipt", str(receipt)]
+        result = subprocess.run(args, capture_output=True, text=True)
+        assert result.returncode == 2, (result.stdout, result.stderr)
+        report = json.loads(result.stdout)
+        assert json.loads(receipt.read_text()) == report
+        assert report["lanes"][0]["status"] == "valid"
+        assert report["lanes"][1]["status"] == "invalid"
+        assert report["lanes"][1]["median_seconds"] is None
+        saved = receipt.read_bytes()
+        denied = subprocess.run(args, capture_output=True, text=True)
+        assert denied.returncode != 0 and receipt.read_bytes() == saved
+        assert source.read_bytes() == before
