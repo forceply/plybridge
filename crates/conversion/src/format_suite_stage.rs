@@ -91,41 +91,83 @@ fn available_space(_: &Path) -> Result<u64> {
     ))
 }
 
+/// Preserve the raw I/O cause until the Windows live-tree retry decision.
+/// Policy failures, the scratch root itself, and the volume check never retry.
+enum ScanFailure {
+    Io {
+        operation: &'static str,
+        path: PathBuf,
+        error: std::io::Error,
+        descendant: bool,
+    },
+    Policy(crate::Failure),
+}
+impl ScanFailure {
+    fn io(operation: &'static str, path: &Path, error: std::io::Error, descendant: bool) -> Self {
+        Self::Io {
+            operation,
+            path: path.to_owned(),
+            error,
+            descendant,
+        }
+    }
+    fn into_failure(self) -> crate::Failure {
+        match self {
+            Self::Io {
+                operation,
+                path,
+                error,
+                ..
+            } => fail(format!("Scratch {operation} {}: {error}", path.display())),
+            Self::Policy(error) => error,
+        }
+    }
+    fn retryable_windows_descendant(&self) -> bool {
+        matches!(self, Self::Io { error, descendant: true, .. } if error.raw_os_error() == Some(5))
+    }
+}
+impl From<crate::Failure> for ScanFailure {
+    fn from(error: crate::Failure) -> Self {
+        Self::Policy(error)
+    }
+}
+
 /// Bounded non-following walk of only our owned tree. Files may disappear
 /// during legitimate stage cleanup; a vanished entry contributes no bytes.
-fn observed_bytes(path: &Path, budget: u64) -> Result<u64> {
+/// A failed observation never provides a partial byte count.
+fn observed_bytes_once(path: &Path, budget: u64) -> std::result::Result<u64, ScanFailure> {
     fn walk(
         p: &Path,
         depth: usize,
         entries: &mut usize,
         bytes: &mut u64,
         budget: u64,
-    ) -> Result<()> {
+    ) -> std::result::Result<(), ScanFailure> {
         if depth > MAX_DEPTH {
-            return Err(fail(
-                "Scratch directory nesting exceeded observed protection bound",
-            ));
+            return Err(
+                fail("Scratch directory nesting exceeded observed protection bound").into(),
+            );
         }
         let listing = match fs::read_dir(p) {
             Ok(x) => x,
             Err(e) if depth > 0 && e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(ScanFailure::io("directory enumeration", p, e, depth > 0)),
         };
         for entry in listing {
-            let entry = entry?;
+            let entry = entry
+                .map_err(|e| ScanFailure::io("directory entry enumeration", p, e, depth > 0))?;
             *entries += 1;
             if *entries > MAX_ENTRIES {
-                return Err(fail(
-                    "Scratch entry count exceeded observed protection bound",
-                ));
+                return Err(fail("Scratch entry count exceeded observed protection bound").into());
             }
-            let meta = match entry.path().symlink_metadata() {
+            let leaf = entry.path();
+            let meta = match leaf.symlink_metadata() {
                 Ok(m) => m,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e.into()),
+                Err(e) => return Err(ScanFailure::io("entry metadata", &leaf, e, true)),
             };
             if regular(&meta, true) {
-                walk(&entry.path(), depth + 1, entries, bytes, budget)?;
+                walk(&leaf, depth + 1, entries, bytes, budget)?;
             } else if regular(&meta, false) {
                 *bytes = bytes
                     .checked_add(meta.len())
@@ -133,26 +175,59 @@ fn observed_bytes(path: &Path, budget: u64) -> Result<u64> {
                 if *bytes > budget {
                     return Err(fail(format!(
                         "Observed scratch bytes exceeded the selected {budget}-byte ceiling"
-                    )));
+                    ))
+                    .into());
                 }
             } else {
-                return Err(fail(
-                    "Unexpected symlink, reparse point or non-regular scratch entry",
-                ));
+                return Err(
+                    fail("Unexpected symlink, reparse point or non-regular scratch entry").into(),
+                );
             }
         }
         Ok(())
     }
-    if !regular(&path.symlink_metadata()?, true) {
-        return Err(fail("Scratch root is no longer a regular directory"));
+    let root = path
+        .symlink_metadata()
+        .map_err(|e| ScanFailure::io("root metadata", path, e, false))?;
+    if !regular(&root, true) {
+        return Err(fail("Scratch root is no longer a regular directory").into());
     }
     let mut bytes = 0;
     walk(path, 0, &mut 0, &mut bytes, budget)?;
     Ok(bytes)
 }
 
-fn measure(root: &Path, budget: u64) -> Result<()> {
-    observed_bytes(root, budget)?;
+const WINDOWS_SCAN_RETRIES: usize = 4;
+const WINDOWS_SCAN_RETRY_DELAY: Duration = Duration::from_millis(25);
+
+/// Windows may temporarily deny a second handle while a helper is deleting
+/// or renaming an enumerated staging member (ERROR_ACCESS_DENIED, Win32 5).
+/// Do not treat denied paths as absent: abandon the partial count, restart
+/// the entire walk, and require a successful full observation. Persistent
+/// denial still interrupts the suite. The endpoint also requires a complete
+/// final scan and independent source/family readback before admitting results.
+fn retry_observation(
+    windows: bool,
+    mut scan: impl FnMut() -> std::result::Result<u64, ScanFailure>,
+    mut before_retry: impl FnMut() -> Result<()>,
+) -> Result<u64> {
+    for attempt in 0..=WINDOWS_SCAN_RETRIES {
+        match scan() {
+            Ok(bytes) => return Ok(bytes),
+            Err(e)
+                if windows
+                    && attempt < WINDOWS_SCAN_RETRIES
+                    && e.retryable_windows_descendant() =>
+            {
+                before_retry()?;
+            }
+            Err(e) => return Err(e.into_failure()),
+        }
+    }
+    unreachable!("last observation never retries")
+}
+
+fn check_space(root: &Path, budget: u64) -> Result<()> {
     let free = available_space(root)?;
     let reserve = safety_reserve(budget);
     if free < reserve {
@@ -161,6 +236,21 @@ fn measure(root: &Path, budget: u64) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+fn measure(root: &Path, budget: u64) -> Result<()> {
+    retry_observation(
+        cfg!(windows),
+        || observed_bytes_once(root, budget),
+        || {
+            // Keep the free-space protection active even during a retry; it may
+            // never be hidden by a transient metadata race.
+            check_space(root, budget)?;
+            thread::sleep(WINDOWS_SCAN_RETRY_DELAY);
+            Ok(())
+        },
+    )?;
+    check_space(root, budget)
 }
 
 /// Drop stops and joins the watcher before the owned tempdir is removed. The
@@ -659,6 +749,115 @@ mod tests {
         assert!(err.message.contains("changed"));
         assert!(!dst.exists());
         assert_eq!(fs::read_to_string(&src).unwrap(), changed);
+    }
+
+    fn denied_descendant() -> ScanFailure {
+        ScanFailure::io(
+            "entry metadata",
+            Path::new("owned/temporary"),
+            std::io::Error::from_raw_os_error(5),
+            true,
+        )
+    }
+
+    #[test]
+    fn windows_transient_denial_requires_full_successful_rescan() {
+        let mut attempts = 0;
+        let mut retries = 0;
+        let bytes = retry_observation(
+            true,
+            || {
+                attempts += 1;
+                if attempts < 3 {
+                    Err(denied_descendant())
+                } else {
+                    Ok(8192)
+                }
+            },
+            || {
+                retries += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!((bytes, attempts, retries), (8192, 3, 2));
+
+        // A persistent denial is never treated as a zero-byte/missing leaf.
+        let mut attempts = 0;
+        let err = retry_observation(
+            true,
+            || {
+                attempts += 1;
+                Err(denied_descendant())
+            },
+            || Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(attempts, WINDOWS_SCAN_RETRIES + 1);
+        assert!(err.message.contains("entry metadata") && err.message.contains("os error 5"));
+
+        // A successful retry must still meet every policy constraint; even
+        // the first retry cannot hide a newly observed budget violation.
+        let mut attempts = 0;
+        let err = retry_observation(
+            true,
+            || {
+                attempts += 1;
+                if attempts == 1 {
+                    Err(denied_descendant())
+                } else {
+                    Err(fail("Observed scratch bytes exceeded ceiling").into())
+                }
+            },
+            || Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(attempts, 2);
+        assert!(err.message.contains("ceiling"));
+    }
+
+    #[test]
+    fn windows_denial_retry_does_not_relax_root_policy_platform_or_free_space() {
+        for error in [
+            ScanFailure::io(
+                "root metadata",
+                Path::new("owned"),
+                std::io::Error::from_raw_os_error(5),
+                false,
+            ),
+            ScanFailure::io(
+                "entry metadata",
+                Path::new("owned/temporary"),
+                std::io::Error::from_raw_os_error(2),
+                true,
+            ),
+            fail("Unexpected symlink or non-regular scratch entry").into(),
+        ] {
+            let mut error = Some(error);
+            assert!(
+                retry_observation(
+                    true,
+                    || Err(error.take().expect("must not retry")),
+                    || panic!("must not retry")
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            retry_observation(
+                false,
+                || Err(denied_descendant()),
+                || panic!("must not retry on non-Windows")
+            )
+            .is_err()
+        );
+        let err = retry_observation(
+            true,
+            || Err(denied_descendant()),
+            || Err(fail("Scratch volume below safety reserve")),
+        )
+        .unwrap_err();
+        assert!(err.message.contains("safety reserve"));
     }
 
     #[test]
