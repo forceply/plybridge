@@ -71,6 +71,9 @@ jobs:
           test -n "$TARGET"
           echo "PREVIEW_TARGET=$TARGET" >> "$GITHUB_ENV"
           mkdir -p results
+          # Populate exact runner-native metadata dependencies not needed by
+          # the optimized release build; keep the inventory itself offline.
+          cargo +1.100.1 fetch --locked --target "$TARGET"
           python scripts/preview/license-inventory.py --target "$TARGET" --output results/application-notices
           python scripts/m1/brett-notices.py drivers/brett results/brett-notices
       - name: Create native review archive only
