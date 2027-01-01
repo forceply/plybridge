@@ -118,7 +118,9 @@ fn actual_brett_two_cbh_empty_annotator_never_aliases_a_player() {
     assert_eq!(raw.len(), 4 * 192);
     let ids =
         |row: &[u8], offset: usize| i64::from_le_bytes(row[offset..offset + 8].try_into().unwrap());
-    for row in raw[192..].chunks_exact(192) {
+    let (rows, remainder) = raw[192..].as_chunks::<192>();
+    assert!(remainder.is_empty(), "complete 2CBH header records");
+    for row in rows {
         assert_eq!(ids(row, 0x30), 0, "actual blank player at ID0");
         assert_ne!(ids(row, 0x18), 0, "white player not the blank annotator");
         assert_ne!(ids(row, 0x20), 0, "black player not the blank annotator");
