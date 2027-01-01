@@ -919,9 +919,9 @@ dependencies = [
 
 [[package]]
 name = "cbvault"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ddc2d883598e2dc094142999ae44b6792f11a7e57027fcf7112e0d2a81dd966"
+checksum = "638988e7024c56af76a02679ca9ffd1cd001d8fc2a6163c43057d0efe784a7c5"
 dependencies = [
  "cbvault-chess",
  "cbvault-format",
@@ -936,9 +936,9 @@ dependencies = [
 
 [[package]]
 name = "cbvault-chess"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2172252f5400b23cde6b5919e22b9f153b37cebdc78ac95314ffaefde0419182"
+checksum = "14d177f0da901f4238a02bfdff3b2ddf36e111d001974d08034dd43f09ed51b2"
 dependencies = [
  "cbvault-format",
  "gigachess",
@@ -946,9 +946,9 @@ dependencies = [
 
 [[package]]
 name = "cbvault-format"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d1c5ac49f08620bd202130da40d4562bc919bc82371f1700c450172c8bd6c76"
+checksum = "2481521db332245d1f81598cd26806a9b4280e4101977888e465ee5b7e8cd371"
 dependencies = [
  "memmap2",
 ]

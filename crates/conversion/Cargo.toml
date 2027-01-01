@@ -9,8 +9,8 @@ publish = false
 plybyte = "=0.4.0"
 chessdb = { version = "=0.5.0", features = ["serde"] }
 gigachess = "=0.6.1"
-cbvault = "=0.10.0"
-cbvault-format = "=0.10.0"
+cbvault = "=0.10.1"
+cbvault-format = "=0.10.1"
 scidvault = "=0.3.1"
 pgnvault = { version = "=0.4.1", features = ["driver"] }
 serde = { version = "1", features = ["derive"] }

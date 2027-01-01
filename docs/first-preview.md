@@ -1,5 +1,5 @@
 # First conversion and benchmark workbench (candidate)
-The first preview retains the existing GPL-3.0-or-later GPUI/CLI design and brings published MIT native libraries into a coherent pinned graph: ChessDB 0.5.0, GigaChess 0.6.1, PlyByte 0.4.0, PgnVault 0.4.1, CBVault 0.10.0, ScidVault 0.3.1. The application depends on their public registry releases, not a proprietary conversion service.
+The first preview retains the existing GPL-3.0-or-later GPUI/CLI design and brings published MIT native libraries into a coherent pinned graph: ChessDB 0.5.0, GigaChess 0.6.1, PlyByte 0.4.0, PgnVault 0.4.1, CBVault 0.10.1, ScidVault 0.3.1. The application depends on their public registry releases, not a proprietary conversion service.
 
 | Format | Native read | New output |
 |---|---|---|

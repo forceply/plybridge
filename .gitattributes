@@ -1,0 +1,3 @@
+# Preserve the exact bytes of independently extracted MIT sources and notices.
+# In particular, Windows Git autocrlf must not alter the pinned license SHA.
+drivers/brett/** -text

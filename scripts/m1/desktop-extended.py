@@ -118,7 +118,18 @@ def dialog(title, path=None):
 
 
 def screenshot(name):
-    subprocess.run(["import", "-window", main_window, str(out / name)], check=True)
+    # AT-SPI can expose the new tree before the compositor paints. Retain only
+    # a real, nonblank rendered frame and fail explicitly if none arrives.
+    path = out / name
+    for _ in range(12):
+        subprocess.run(["import", "-window", main_window, str(path)], check=True)
+        variance = float(subprocess.check_output([
+            "identify", "-format", "%[fx:standard_deviation]", str(path)
+        ], text=True))
+        if variance > 0.005:
+            return
+        time.sleep(.25)
+    raise AssertionError(f"No nonblank rendered screenshot: {name}")
 
 
 def verify(a, b):
@@ -159,7 +170,7 @@ try:
         wait(lambda: "Open source…" in focused(), "Focus not restored after inspection")
         checks["source_dialog_focus"] = True
         wait(lambda: has("Choose destination…") and has("Output: PlyByte") and has("Fidelity: Strict"), "Inspected route missing")
-        wait(lambda: has("White wins, 1–0") and has("Draw, ½–½") and has("Unfinished"), "Accessible score labels missing")
+        wait(lambda: has("White wins, 1–0") and has("Draw, ½–½") and has("Result missing"), "Accessible score labels missing")
         assert not has("Value(WhiteWin)") and not has("Value(Draw)"), "Internal score representation leaked into preview"
         checks["accessible_preview_results"] = True
         assert not has("Fidelity and format capabilities"), "Technical details open by default"

@@ -89,7 +89,7 @@ fn family_members(source: &Path, format: Format) -> Result<BTreeMap<String, Path
         }
         Format::Scid3 => &["si3", "sg3", "sn3"],
         Format::Scid4 => &["si4", "sg4", "sn4"],
-        // Native family extension contract: released MIT CBVault 0.10.0
+        // Native family extension contract: released MIT CBVault 0.10.1
         // bridge/mod.rs, including supported auxiliary metadata members.
         Format::ChessBase => &[
             "cbh", "cbg", "cba", "cbp", "cbt", "cbc", "cbs", "cbe", "cbj", "cbl", "cbtt", "cbm",

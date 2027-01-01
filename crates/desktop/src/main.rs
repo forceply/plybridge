@@ -39,7 +39,7 @@ impl TableDelegate for Games {
     }
     fn column(&self, column: usize, _: &App) -> Column {
         let name = ["Game", "White", "Black", "Event", "Result", "Plies"][column];
-        Column::new(name, name).width(px([72., 174., 174., 245., 144., 72.][column]
+        Column::new(name, name).width(px([72., 192., 192., 328., 144., 72.][column]
             * self.1.max(100) as f32
             / 100.))
     }
@@ -65,7 +65,13 @@ impl TableDelegate for Games {
         _: &mut Window,
         _: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        self.cell(row, column)
+        // Visual clipping must never run into the adjacent score column.
+        // The delegate's separate accessibility label retains the entire value.
+        div()
+            .w_full()
+            .min_w_0()
+            .truncate()
+            .child(self.cell(row, column))
     }
     fn cell_label(&self, row: usize, column: usize, _: &App) -> Option<SharedString> {
         if column == 4 {
@@ -728,9 +734,19 @@ impl Render for Workspace {
                 )
                 .into_any_element();
         };
+        let source_format_name = match info.driver.format {
+            core::Format::Pgn => "PGN",
+            core::Format::PlyByte => "PlyByte",
+            core::Format::ChessBase => "ChessBase CBH",
+            core::Format::ChessBase2 => "ChessBase 2CBH",
+            core::Format::ChessBaseArchive => "ChessBase archive (CBV)",
+            core::Format::Scid3 => "SCID3",
+            core::Format::Scid4 => "SCID4",
+            core::Format::Scid5 => "SCID5",
+        };
         let source_info = match info.record_count {
-            Some(count) => format!("{} · {count} records", info.driver.id),
-            None => format!("{} · total not counted", info.driver.id),
+            Some(count) => format!("{source_format_name} · {count} records"),
+            None => format!("{source_format_name} · total not counted"),
         };
         let destination_info = format!(
             "Output: {}",
@@ -1251,8 +1267,14 @@ impl Render for Workspace {
             )
             .child(Label::new(source_label).font_semibold())
             .child(Label::new(source_info));
-        if let Some(parent) = self.source.as_ref().and_then(|p| p.parent()) {
-            source_card = source_card.child(Label::new(parent.display().to_string()).min_w_0());
+        if let Some(folder) = self
+            .source
+            .as_ref()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.file_name())
+        {
+            source_card = source_card
+                .child(Label::new(format!("Folder: {}", folder.to_string_lossy())).min_w_0());
         }
         for (index, warning) in info.warnings.iter().enumerate() {
             source_card =

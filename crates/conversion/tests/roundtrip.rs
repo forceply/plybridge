@@ -382,24 +382,45 @@ fn partial_staging_failure_and_cancel_after_first_batch() {
     let source = dir.path().join("source.pgn");
     let dest = dir.path().join("dest.pbyte");
     let c = Cancel::default();
-    fs::write(&source, format!("{}1. e4", "1. e4 *\n".repeat(5))).unwrap();
+    fs::write(&source, format!("{}1. e4", "1. e4 *\n".repeat(129))).unwrap();
     let r = convert(&source, &dest, &c);
     assert_eq!(r.outcome, Outcome::Failed);
-    assert_eq!(r.written_records, 4);
+    assert_eq!(r.written_records, 128);
     assert!(!dest.exists());
     assert!(r.staging_residue.is_none());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-    fs::write(&source, "1. e4 *\n".repeat(20)).unwrap();
+    fs::write(&source, "1. e4 *\n".repeat(300)).unwrap();
     let p = plan(&source, Format::Pgn, &dest, Format::PlyByte, Policy::Strict).unwrap();
     let r = execute(p, &c, |p| {
-        if matches!(p.phase, Phase::Writing) && p.records >= 4 {
+        if matches!(p.phase, Phase::Writing) && p.records >= 128 {
             c.cancel();
         }
     });
     assert_eq!(r.outcome, Outcome::Cancelled);
-    assert_eq!(r.written_records, 4);
+    assert_eq!(r.written_records, 128);
     assert!(!dest.exists());
     assert!(r.staging_residue.is_none());
+}
+
+#[test]
+fn large_payload_batches_remain_bounded_and_cancel_without_publish() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.pgn");
+    let dest = dir.path().join("dest.pbyte");
+    let record = format!("1. e4 {{{}}} *\n", "x".repeat(65536));
+    fs::write(&source, record.repeat(100)).unwrap();
+    let c = Cancel::default();
+    let p = plan(&source, Format::Pgn, &dest, Format::PlyByte, Policy::Strict).unwrap();
+    let r = execute(p, &c, |p| {
+        if matches!(p.phase, Phase::Writing) && p.records > 0 {
+            c.cancel();
+        }
+    });
+    assert_eq!(r.outcome, Outcome::Cancelled, "{r:?}");
+    assert!(r.written_records > 0 && r.written_records < 100, "{r:?}");
+    assert!(!dest.exists());
+    assert!(r.staging_residue.is_none());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
 #[test]

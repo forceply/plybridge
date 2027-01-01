@@ -165,7 +165,7 @@ impl Format {
             version: match self {
                 Self::Pgn => "0.4.1 (via PlyByte 0.4.0)",
                 Self::PlyByte => "0.4.0",
-                Self::ChessBase | Self::ChessBase2 | Self::ChessBaseArchive => "0.10.0",
+                Self::ChessBase | Self::ChessBase2 | Self::ChessBaseArchive => "0.10.1",
                 _ => "0.3.1",
             }
             .into(),
@@ -641,13 +641,31 @@ impl Logical {
         }
     }
     fn add(&mut self, r: &PlayableRecord) -> NativeResult<()> {
+        self.add_internal::<false>(r).map(|_| ())
+    }
+    // Count the canonical serialized payload while hashing it, without a
+    // second allocation or traversal. This is a staging admission estimate,
+    // not an assertion that heap consumption equals serialization size.
+    fn add_sized(&mut self, r: &PlayableRecord) -> NativeResult<usize> {
+        self.add_internal::<true>(r)
+    }
+    // Compile out byte accounting from all read-only and verification paths.
+    fn add_internal<const TRACK_BYTES: bool>(&mut self, r: &PlayableRecord) -> NativeResult<usize> {
         let mut header = r.game.header.clone();
         header.id = GameId(0);
         let board = r.game.start.board()?.to_board96().map_err(native)?;
-        struct HashWriter<'a>(&'a mut Sha256);
-        impl Write for HashWriter<'_> {
+        struct HashWriter<'a, const TRACK: bool> {
+            sha: &'a mut Sha256,
+            bytes: usize,
+        }
+        impl<const TRACK: bool> Write for HashWriter<'_, TRACK> {
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0.update(bytes);
+                if TRACK {
+                    self.bytes = self.bytes.checked_add(bytes.len()).ok_or_else(|| {
+                        std::io::Error::other("Logical payload byte count overflow")
+                    })?;
+                }
+                self.sha.update(bytes);
                 Ok(bytes.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
@@ -698,14 +716,22 @@ impl Logical {
         // Each compact JSON tuple contains no literal newlines; newline
         // framing is unambiguous. This is verification only, not a driver
         // interchange format. The move tree and attributes remain borrowed.
+        let mut writer = HashWriter::<TRACK_BYTES> {
+            sha: &mut self.sha,
+            bytes: 0,
+        };
         serde_json::to_writer(
-            HashWriter(&mut self.sha),
+            &mut writer,
             &(&header, board.as_slice(), &r.game.line, attrs),
         )
         .map_err(native)?;
+        let framed = writer
+            .bytes
+            .checked_add(1)
+            .ok_or_else(|| native("Logical payload byte count overflow"))?;
         self.sha.update(b"\n");
         self.count += 1;
-        Ok(())
+        Ok(framed)
     }
     fn finish(self) -> (u64, String) {
         (self.count, format!("{:x}", self.sha.finalize()))
@@ -975,28 +1001,63 @@ fn execute_inner(
                     ProfileOptions::COMPACT,
                     NativeOptions::default(),
                 )?;
-                let expected = db.snapshot_id()?;
-                let imported = db.import_batches_with_progress(
-                    expected,
-                    4,
-                    cancel,
-                    |r| {
-                        receipt.written_records = r.committed;
+                // The stage is private, with no competing readers or writers.
+                // Each transaction remains natively durable; fewer commits
+                // amortize fsync and index admission. Bound both records and
+                // canonical serialized bytes, isolating an unusually large
+                // admitted record rather than rejecting or buffering it with
+                // hundreds of others. Native parser and map limits still apply.
+                const MAX_RECORDS: usize = 128;
+                const PAYLOAD_BUDGET: usize = 4 * 1024 * 1024;
+                let imported = (|| -> NativeResult<()> {
+                    let mut expected = db.snapshot_id()?;
+                    let mut batch = Vec::with_capacity(MAX_RECORDS);
+                    let mut bytes = 0usize;
+                    let written = &mut receipt.written_records;
+                    let mut flush = |batch: &mut Vec<plybyte::Mutation>| -> NativeResult<()> {
+                        if batch.is_empty() {
+                            return Ok(());
+                        }
+                        cancel.check()?;
+                        let count = batch.len();
+                        let (snapshot, ids) = db.commit(
+                            expected,
+                            std::mem::replace(batch, Vec::with_capacity(MAX_RECORDS)),
+                            cancel,
+                        )?;
+                        expected = snapshot;
+                        *written += ids.len() as u64;
+                        if ids.len() != count {
+                            return Err(native("Native committed record count mismatch"));
+                        }
                         progress(Progress {
                             phase: Phase::Writing,
-                            records: r.committed,
+                            records: *written,
                         });
                         Ok(())
-                    },
-                    |push| {
-                        visit_accounted(&p.source, src, cancel, &mut receipt.source_coverage, |r| {
-                            a.add(&r)?;
-                            push(plybyte::Mutation::InsertRecord(r))
-                        })
-                    },
-                );
+                    };
+                    visit_accounted(&p.source, src, cancel, &mut receipt.source_coverage, |r| {
+                        cancel.check()?;
+                        let size = a.add_sized(&r)?;
+                        if !batch.is_empty() && size > PAYLOAD_BUDGET.saturating_sub(bytes) {
+                            flush(&mut batch)?;
+                            bytes = 0;
+                            cancel.check()?;
+                        }
+                        batch.push(plybyte::Mutation::InsertRecord(r));
+                        bytes = bytes
+                            .checked_add(size)
+                            .ok_or_else(|| native("Batch payload byte count overflow"))?;
+                        if batch.len() == MAX_RECORDS || bytes >= PAYLOAD_BUDGET {
+                            flush(&mut batch)?;
+                            bytes = 0;
+                        }
+                        Ok(())
+                    })?;
+                    flush(&mut batch)
+                })();
                 db.close();
-                imported.map_err(|e| Failure::from(e.error))?;
+                imported?;
             }
             Format::Pgn => {
                 let file = OpenOptions::new()
