@@ -150,8 +150,10 @@ fn query_metric(case: Option<&core::FormatSuiteQueryCase>) -> String {
     case.map_or_else(
         || "Unavailable".into(),
         |case| match case.median_count_or_statistics_seconds {
-            Some(t) => format!("{} · {}", status_name(case.status), seconds(Some(t))),
-            None => status_name(case.status).into(),
+            Some(t) if case.status == core::BenchmarkStatus::Valid && t.is_finite() && t >= 0. => {
+                format!("{} · {}", status_name(case.status), seconds(Some(t)))
+            }
+            _ => status_name(case.status).into(),
         },
     )
 }
@@ -1019,6 +1021,7 @@ impl Workspace {
             .v_flex()
             .gap_2()
             .child(heading("suite-query-overview-heading", "Query results"))
+            .child(Label::new("Median count / statistics time").id("suite-query-timing-scope"))
             .child(Label::new("Queries — independently timed; not ranked").id("suite-query-scope"));
         if let Some(first) = report.lanes.first() {
             if wide_summary {
@@ -1291,7 +1294,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{FormatSuiteUi, bytes, grouped, seconds};
+    use super::{FormatSuiteUi, bytes, grouped, query_metric, seconds, short_query_name};
     use plybridge_conversion as core;
     #[test]
     fn exact_units_and_missing_values_are_distinct() {
@@ -1300,6 +1303,32 @@ mod tests {
         assert_eq!(bytes(None), "Not measured");
         assert_eq!(seconds(None), "Not measured");
         assert_eq!(seconds(Some(0.001)), "1.000 ms");
+    }
+    #[test]
+    fn compact_query_metrics_never_display_unadmitted_timing() {
+        let mut case = core::FormatSuiteQueryCase {
+            operation: "Opening explorer (first mainline occurrence)".into(),
+            status: core::BenchmarkStatus::Valid,
+            reason: None,
+            membership_sha256: Some("verified".into()),
+            explorer_sha256: Some("verified".into()),
+            median_count_or_statistics_seconds: Some(0.001),
+            median_first_page_seconds: None,
+        };
+        assert_eq!(short_query_name(&case.operation), "Opening explorer");
+        assert_eq!(query_metric(Some(&case)), "Verified · 1.000 ms");
+        for status in [
+            core::BenchmarkStatus::Scoped,
+            core::BenchmarkStatus::Invalid,
+            core::BenchmarkStatus::Unavailable,
+        ] {
+            case.status = status;
+            assert!(!query_metric(Some(&case)).contains(" ms"));
+        }
+        case.status = core::BenchmarkStatus::Valid;
+        case.median_count_or_statistics_seconds = Some(f64::NAN);
+        assert_eq!(query_metric(Some(&case)), "Verified");
+        assert_eq!(query_metric(None), "Unavailable");
     }
     #[test]
     fn large_benchmark_requires_explicit_scratch_and_alternative() {
