@@ -150,7 +150,14 @@ fn query_metric(case: Option<&core::FormatSuiteQueryCase>) -> String {
     case.map_or_else(
         || "Unavailable".into(),
         |case| match case.median_count_or_statistics_seconds {
-            Some(t) if case.status == core::BenchmarkStatus::Valid && t.is_finite() && t >= 0. => {
+            Some(t)
+                if matches!(
+                    case.status,
+                    core::BenchmarkStatus::Valid | core::BenchmarkStatus::Scoped
+                ) && case.membership_sha256.is_some()
+                    && t.is_finite()
+                    && t >= 0. =>
+            {
                 format!("{} · {}", status_name(case.status), seconds(Some(t)))
             }
             _ => status_name(case.status).into(),
@@ -1317,8 +1324,12 @@ mod tests {
         };
         assert_eq!(short_query_name(&case.operation), "Opening explorer");
         assert_eq!(query_metric(Some(&case)), "Verified · 1.000 ms");
+        case.status = core::BenchmarkStatus::Scoped;
+        assert_eq!(
+            query_metric(Some(&case)),
+            "Verified limited scope · 1.000 ms"
+        );
         for status in [
-            core::BenchmarkStatus::Scoped,
             core::BenchmarkStatus::Invalid,
             core::BenchmarkStatus::Unavailable,
         ] {
