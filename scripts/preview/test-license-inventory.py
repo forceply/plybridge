@@ -61,6 +61,15 @@ class InventorySafetyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     inventory.collect_archive(package, checksum, root)
 
+    def test_local_notice_provenance_does_not_shadow_package_output_path(self):
+        root = Path(__file__).resolve().parents[2]
+        package = {"name": "plybridge-cli", "license": "GPL-3.0-or-later",
+                   "manifest_path": str(root / "crates/cli/Cargo.toml")}
+        found, primary, _, _ = inventory.collect_local(package, root, "a" * 40)
+        self.assertTrue(primary)
+        self.assertEqual(found["LICENSE"][1]["source_path"], "LICENSE")
+        self.assertFalse(set(found["LICENSE"][1]) & {"path", "bytes", "sha256"})
+
     def test_dev_graph_exclusion_and_no_workspace_paths(self):
         ps = [{"id": pid, "name": name, "version": "0.1.0", "source": None}
               for pid, name in [("cli", "plybridge-cli"), ("gui", "plybridge-desktop"),

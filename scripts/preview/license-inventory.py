@@ -346,7 +346,7 @@ def collect_git(package, source, root):
             raise ValueError("package legal-text budget exceeded")
         if any(k.casefold() == str(rel).casefold() for k in found):
             raise ValueError("aliased Git legal-text member")
-        found[str(rel)] = (data, {"kind": "git", "path": str(package_path / rel), "commit": revision})
+        found[str(rel)] = (data, {"kind": "git", "source_path": str(package_path / rel), "commit": revision})
         primary |= (is_declared or primary_name(rel)) and primary_complete(data)
     if declared is not None and str(declared) not in found:
         raise ValueError("declared Git license_text missing")
@@ -370,7 +370,7 @@ def collect_local(package, root, revision):
     if not primary_complete(data):
         raise ValueError("workspace license text appears incomplete")
     return {
-        "LICENSE": (data, {"kind": "workspace", "path": "LICENSE", "commit": revision})
+        "LICENSE": (data, {"kind": "workspace", "source_path": "LICENSE", "commit": revision})
     }, True, {"git": {"sha1": revision}}, {
         "kind": "workspace", "source": None,
         "path": str(src.relative_to(root)), "git_commit": revision,
@@ -620,8 +620,10 @@ def inventory(root, output, target, cargo_home, toolchain):
                 if total > MAX_INVENTORY:
                     raise ValueError("total legal-text budget exceeded")
                 path = f"notices/{slug}/{relative}"
+                if set(provenance) & {"path", "sha256", "bytes"}:
+                    raise ValueError("legal-text provenance shadows manifest fields")
                 files.append({
-                    "path": path, "sha256": sha(data), "bytes": len(data), **provenance
+                    **provenance, "path": path, "sha256": sha(data), "bytes": len(data)
                 })
                 staged.append((path, data))
             packages.append({
