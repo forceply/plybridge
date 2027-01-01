@@ -123,6 +123,31 @@ def assert_focus_visible(name, min_height):
     raise AssertionError(f"Focused control not fully visible: {name}, rect={last}, viewport={width}×{height}")
 
 
+def assert_format_summary_visible():
+    # These are real accessible summary labels, not matching buried detailed
+    # query cards. Both must be in the client viewport at the same time.
+    width, height = window_size()
+    names = ("PGN — Verified", "PlyByte — Verified")
+    def visible():
+        data, accessibles = at.tree(app)
+        bounds = {}
+        for item, node in zip(data, accessibles):
+            if item["name"] not in names:
+                continue
+            component = node.get_component_iface()
+            if component is None:
+                continue
+            rect = component.get_extents(at.Atspi.CoordType.WINDOW)
+            value = {"name": item["name"], "role": item["role"], "x": rect.x, "y": rect.y,
+                     "width": rect.width, "height": rect.height}
+            if in_viewport(value, width, height, 16):
+                bounds[item["name"]] = value
+        return bounds if len(bounds) == len(names) else None
+    observed = wait(visible, "Both format summary rows not simultaneously visible", 5)
+    checks.setdefault("format_suite_summary_geometry", []).append(
+        {"window_width": width, "window_height": height, "rows": observed})
+
+
 def navigate(name, reverse=False):
     # Geometry is checked after each actual Tab/Shift+Tab focus change,
     # including buttons passed through en route to the named target.
@@ -500,17 +525,46 @@ try:
         key("Return")
         wait(lambda: has("Format comparison complete"), "Native format comparison did not finish", 90)
         wait(lambda: has("Same corpus: 2 games") and has("PGN — Verified") and has("PlyByte — Verified"), "Same-corpus verified comparison evidence missing")
-        assert has("Source unchanged.")
+        assert has("Source unchanged.") and has("Temporary benchmark files removed.")
+        assert has("Format comparison summary")
         assert has("Storage:") and has("Full read — Verified") and has("Queries — independently timed; not ranked")
+        assert has("Fastest verified read"), "No admitted comparable read timing"
+        assert not has("Builder:"), "Technical evidence should not obscure comparison summary"
         assert hashlib.sha256(suite_source.read_bytes()).hexdigest() == suite_hash
         assert not list(suite_scratch.iterdir()), "Native format suite left temporary files"
         navigate("Show comparison evidence")
+        assert_format_summary_visible()
         screenshot("desktop-format-suite-results.png")
+        key("Return")
+        wait(lambda: has("Builder:") and has("Opening explorer (first mainline occurrence)"), "Detailed query and driver evidence missing")
+        assert has("Count / statistics:") and has("first page:")
+        assert has("Canonical logical digest:")
+        press("Hide comparison evidence")
+        wait(lambda: not has("Builder:"), "Detailed evidence did not collapse")
+        suite_receipt = directory / "format-comparison.json"
+        press("Save comparison receipt…")
+        dialog("Save comparison receipt", suite_receipt)
+        wait(lambda: has("Comparison receipt saved.") and suite_receipt.is_file(), "Comparison receipt not created")
+        wait(lambda: "Save comparison receipt…" in focused(), "Receipt dialog focus not restored")
+        saved = json.loads(suite_receipt.read_text(encoding="utf-8"))
+        assert saved["source_sha256"] == suite_hash and saved["source_unchanged"]
+        assert saved["scratch_cleaned"] and saved["selected_records"] == 2
+        assert len(saved["lanes"]) == 2 and all(lane["status"] == "valid" for lane in saved["lanes"])
+        reads = [lane["read_median_seconds"] for lane in saved["lanes"]]
+        assert all(t is not None and t > 0 for t in reads)
+        ranking_labels = [n["name"] for n in nodes() if "Fastest verified read" in (n["name"] or "") or "time of fastest read" in (n["name"] or "")]
+        expected_fastest = sum(abs(t - min(reads)) <= 2.220446049250313e-16 for t in reads)
+        assert sum("Fastest verified read" in label for label in ranking_labels) == expected_fastest
+        assert len(ranking_labels) == len(reads)
         checks["format_suite_verified"] = True
+        checks["format_suite_receipt"] = True
         focus_geometry_minheight = None
         for percent in (175, 150, 125, 100):
             press("Smaller text")
             wait(lambda: has(f"Text size {percent}%"), "Failed to restore default scale")
+        navigate("Show comparison evidence")
+        assert_format_summary_visible()
+        screenshot("desktop-format-suite-summary-100.png")
         press("Convert")
         wait(lambda: has("Start conversion") and has("Cancellation fixture"), "Conversion workspace was not preserved")
         checks["format_suite_mode_preserved"] = True

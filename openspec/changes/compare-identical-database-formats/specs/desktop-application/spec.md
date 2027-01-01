@@ -12,7 +12,9 @@ The desktop SHALL expose an accessible, first-class comparison mode equally prom
 #### Scenario: Honest verified results
 - **WHEN** a format suite finishes
 - **THEN** the result SHALL present actual selected game count, source unchanged status and per-format storage, preparation, full-read and available query timings with explicit verification scope and failures
-- **AND** no invalid, scoped, unavailable or unmatched observation SHALL be silently omitted or ranked as an exact speed win
+- **AND** the summary SHALL present all selected formats together with explicit status, with optional detailed query/driver evidence and checked scratch cleanup warning
+- **AND** a user-selected local JSON receipt SHALL be saved atomically without replacing an existing file
+- **AND** no invalid, scoped, unavailable, unmatched or scratch-cleanup-incomplete observation SHALL be silently omitted or ranked as an exact speed win
 - **AND** independently timed query observations SHALL NOT be promoted to relative performance claims
 
 #### Scenario: Accessible review

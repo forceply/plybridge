@@ -22,6 +22,7 @@ pub(super) struct FormatSuiteUi {
     brett_helper: Option<PathBuf>,
     show_advanced: bool,
     show_evidence: bool,
+    receipt_status: Option<String>,
     pub(super) report: Option<core::FormatSuiteReport>,
 }
 
@@ -49,6 +50,7 @@ impl Default for FormatSuiteUi {
             }),
             show_advanced: false,
             show_evidence: false,
+            receipt_status: None,
             report: None,
         }
     }
@@ -172,6 +174,7 @@ impl FormatSuiteUi {
     fn clear_report(&mut self) {
         self.report = None;
         self.show_evidence = false;
+        self.receipt_status = None;
     }
 }
 
@@ -571,23 +574,188 @@ impl Workspace {
                 seconds(Some(report.canonicalization_seconds)),
                 bytes(Some(report.scratch_budget_bytes))
             )));
-        // Only exact, valid full-read lanes share the same canonical digest.
-        // Scoped or failed lanes never enter the speed reference set.
+        result = result.child(
+            Label::new(if report.scratch_cleaned {
+                "Temporary benchmark files removed."
+            } else {
+                "Scratch cleanup incomplete — results are not ranked."
+            })
+            .font_semibold(),
+        );
+        if let Some(warning) = &report.scratch_cleanup_warning {
+            result = result.child(Label::new(warning.clone()));
+        }
+        // Only exact, admitted full-read observations may be compared, and
+        // only when the source and complete scratch cleanup were verified.
+        let comparable = |lane: &core::FormatSuiteLane| {
+            report.source_unchanged
+                && report.scratch_cleaned
+                && lane.status == core::BenchmarkStatus::Valid
+                && lane.read_status == core::BenchmarkStatus::Valid
+                && lane.logical_sha256.as_deref() == Some(report.canonical_sha256.as_str())
+        };
         let read_times = report
             .lanes
             .iter()
-            .filter(|lane| {
-                report.source_unchanged
-                    && lane.status == core::BenchmarkStatus::Valid
-                    && lane.read_status == core::BenchmarkStatus::Valid
-                    && lane.logical_sha256.as_deref() == Some(report.canonical_sha256.as_str())
-            })
+            .filter(|lane| comparable(lane))
             .filter_map(|lane| lane.read_median_seconds)
             .filter(|s| s.is_finite() && *s > 0.)
             .collect::<Vec<_>>();
         let best_read = (read_times.len() >= 2)
             .then(|| read_times.iter().copied().min_by(f64::total_cmp))
             .flatten();
+        let wide_summary = window.viewport_size().width >= px(980. * self.scale as f32 / 100.);
+        let mut summary = div()
+            .v_flex()
+            .gap_2()
+            .child(heading("Format comparison summary"));
+        for (index, lane) in report.lanes.iter().enumerate() {
+            let format = Label::new(format!(
+                "{} — {}",
+                format_name(lane.format),
+                status_name(lane.status)
+            ))
+            .font_semibold()
+            .id(("suite-summary-format", index));
+            let storage = Label::new(format!("Storage: {}", bytes(lane.storage_bytes)))
+                .id(("suite-summary-storage", index));
+            let mut read = format!(
+                "Full read — {}: {}",
+                status_name(lane.read_status),
+                seconds(lane.read_median_seconds)
+            );
+            if report.source_unchanged
+                && lane.read_status == core::BenchmarkStatus::Valid
+                && let Some(time) = lane.read_median_seconds
+                && time.is_finite()
+                && time > 0.
+            {
+                read.push_str(&format!(
+                    " · {} games/s",
+                    grouped((report.selected_records as f64 / time).round() as u64)
+                ));
+            }
+            let read = Label::new(read).id(("suite-summary-read", index));
+            let relative = if comparable(lane)
+                && let (Some(best), Some(time)) = (best_read, lane.read_median_seconds)
+                && time.is_finite()
+                && time > 0.
+            {
+                if (time - best).abs() <= f64::EPSILON {
+                    "Fastest verified read".into()
+                } else {
+                    format!("{:.2}× time of fastest read", time / best)
+                }
+            } else {
+                "Not ranked".into()
+            };
+            let ranking = Label::new(relative)
+                .font_semibold()
+                .id(("suite-summary-relative", index));
+            // Keep all alternatives next to each other, rather than making
+            // the user scroll through six query details to see the next lane.
+            let row = if wide_summary {
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap_3()
+                    .child(div().min_w_0().flex_1().child(format))
+                    .child(div().min_w_0().flex_1().child(storage))
+                    .child(div().min_w_0().flex_1().child(read))
+                    .child(div().min_w_0().flex_1().child(ranking))
+            } else {
+                div()
+                    .v_flex()
+                    .gap_1()
+                    .child(format)
+                    .child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .gap_3()
+                            .child(storage)
+                            .child(ranking),
+                    )
+                    .child(read)
+            };
+            let mut row = div().v_flex().gap_1().child(row);
+            if (lane.status != core::BenchmarkStatus::Valid
+                || lane.read_status != core::BenchmarkStatus::Valid)
+                && let Some(reason) = lane.reason.as_ref().or(lane.read_reason.as_ref())
+            {
+                row = row.child(Label::new(reason.clone()).id(("suite-summary-reason", index)));
+            }
+            summary = summary.child(
+                div()
+                    .id(("suite-summary-row", index))
+                    .w_full()
+                    .p_3()
+                    .rounded_md()
+                    .bg(cx.theme().muted)
+                    .child(row),
+            );
+        }
+        result = result
+            .child(summary)
+            .child(Label::new("Queries — independently timed; not ranked"))
+            .child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        self.focus_reveal.wrap(
+                            Button::new("suite-evidence")
+                                .label(if self.suite.show_evidence {
+                                    "Hide comparison evidence"
+                                } else {
+                                    "Show comparison evidence"
+                                })
+                                .h(px(44. * self.scale as f32 / 100.))
+                                .aria_expanded(self.suite.show_evidence)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.suite.show_evidence = !this.suite.show_evidence;
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                    .child(
+                        self.focus_reveal.wrap(
+                            Button::new("suite-receipt")
+                                .label("Save comparison receipt…")
+                                .h(px(44. * self.scale as f32 / 100.))
+                                .track_focus(&self.suite_receipt_focus)
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    let path = rfd::FileDialog::new()
+                                        .set_title("PlyBridge — Save comparison receipt")
+                                        .set_parent(w)
+                                        .add_filter("JSON receipt", &["json"])
+                                        .set_file_name("format-comparison.json")
+                                        .save_file();
+                                    this.suite_receipt_focus.focus(w, cx);
+                                    if let Some(path) = path
+                                        && let Some(report) = &this.suite.report
+                                    {
+                                        this.suite.receipt_status = Some(
+                                            match core::export_format_suite_receipt(&path, report) {
+                                                Ok(()) => "Comparison receipt saved.".into(),
+                                                Err(e) => format!("Receipt export failed: {e}"),
+                                            },
+                                        );
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                    ),
+            );
+        if let Some(message) = &self.suite.receipt_status {
+            result = result
+                .child(LiveRegion::new("suite-receipt-status", message.clone()).font_semibold());
+        }
+        if !self.suite.show_evidence {
+            return result;
+        }
+        // Only the explicit evidence disclosure expands detailed query cards.
         let mut lanes = div().flex().flex_wrap().gap_3();
         let wide = window.viewport_size().width >= px(1240. * self.scale as f32 / 100.);
         for (index, lane) in report.lanes.iter().enumerate() {
@@ -604,7 +772,14 @@ impl Workspace {
                     .font_semibold()
                     .id(("suite-lane-title", index)),
                 )
-                .child(Label::new(lane.driver.clone()).id(("suite-lane-driver", index)))
+                .child(
+                    Label::new(format!("Read driver: {}", lane.driver))
+                        .id(("suite-lane-driver", index)),
+                )
+                .child(
+                    Label::new(format!("Builder: {}", lane.build_driver))
+                        .id(("suite-lane-builder", index)),
+                )
                 .child(
                     Label::new(format!("Storage: {}", bytes(lane.storage_bytes)))
                         .id(("suite-lane-bytes", index)),
@@ -617,6 +792,12 @@ impl Workspace {
                     })
                     .id(("suite-lane-build", index)),
                 );
+            if let Some(hash) = &lane.builder_executable_sha256 {
+                lane_card = lane_card.child(
+                    Label::new(format!("Builder SHA-256: {hash}"))
+                        .id(("suite-lane-builder-hash", index)),
+                );
+            }
             if let Some(auxiliary) = lane.storage_auxiliary_bytes.filter(|n| *n != 0) {
                 lane_card = lane_card.child(
                     Label::new(format!(
@@ -630,40 +811,15 @@ impl Workspace {
                 lane_card =
                     lane_card.child(Label::new(reason.clone()).id(("suite-lane-reason", index)));
             }
-            let mut read = format!(
-                "Full read — {}: {}",
-                status_name(lane.read_status),
-                seconds(lane.read_median_seconds)
+            lane_card = lane_card.child(
+                Label::new(format!(
+                    "Full read — {}: {}",
+                    status_name(lane.read_status),
+                    seconds(lane.read_median_seconds)
+                ))
+                .font_semibold()
+                .id(("suite-read", index)),
             );
-            if report.source_unchanged
-                && lane.status == core::BenchmarkStatus::Valid
-                && lane.read_status == core::BenchmarkStatus::Valid
-                && lane.logical_sha256.as_deref() == Some(report.canonical_sha256.as_str())
-                && let (Some(best), Some(time)) = (best_read, lane.read_median_seconds)
-                && time.is_finite()
-                && time > 0.
-            {
-                if (time - best).abs() <= f64::EPSILON {
-                    read.push_str(" · fastest verified read");
-                } else {
-                    read.push_str(&format!(
-                        " · {:.2}× time of fastest verified read",
-                        time / best
-                    ));
-                }
-            }
-            if report.source_unchanged
-                && lane.read_status == core::BenchmarkStatus::Valid
-                && let Some(time) = lane.read_median_seconds
-                && time.is_finite()
-                && time > 0.
-            {
-                read.push_str(&format!(
-                    " · {} games/s",
-                    grouped((report.selected_records as f64 / time).round() as u64)
-                ));
-            }
-            lane_card = lane_card.child(Label::new(read).font_semibold().id(("suite-read", index)));
             if !lane.read_trials_seconds.is_empty() {
                 lane_card = lane_card.child(
                     Label::new(format!(
@@ -725,7 +881,9 @@ impl Workspace {
                             seconds(query.median_count_or_statistics_seconds),
                             seconds(query.median_first_page_seconds)
                         )));
-                    if let Some(reason) = &query.reason {
+                    if query.status != core::BenchmarkStatus::Valid
+                        && let Some(reason) = &query.reason
+                    {
                         row = row.child(Label::new(reason.clone()));
                     }
                     lane_card = lane_card.child(row);
@@ -733,40 +891,22 @@ impl Workspace {
             }
             lanes = lanes.child(lane_card);
         }
-        result = result.child(lanes).child(
-            self.focus_reveal.wrap(
-                Button::new("suite-evidence")
-                    .label(if self.suite.show_evidence {
-                        "Hide comparison evidence"
-                    } else {
-                        "Show comparison evidence"
-                    })
-                    .h(px(44. * self.scale as f32 / 100.))
-                    .aria_expanded(self.suite.show_evidence)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.suite.show_evidence = !this.suite.show_evidence;
-                        cx.notify();
-                    })),
-            ),
-        );
-        if self.suite.show_evidence {
-            result = result
-                .child(Label::new(report.methodology.clone()))
-                .child(Label::new(format!(
-                    "Source: {} · SHA-256 {}",
-                    bytes(Some(report.source_bytes)),
-                    report.source_sha256
-                )))
-                .child(Label::new(format!(
-                    "Canonical logical digest: {}",
-                    report.canonical_sha256
-                )))
-                .child(Label::new(format!(
-                    "Canonical PGN: {}",
-                    bytes(Some(report.canonical_bytes))
-                )));
-        }
         result
+            .child(lanes)
+            .child(Label::new(report.methodology.clone()))
+            .child(Label::new(format!(
+                "Source: {} · SHA-256 {}",
+                bytes(Some(report.source_bytes)),
+                report.source_sha256
+            )))
+            .child(Label::new(format!(
+                "Canonical logical digest: {}",
+                report.canonical_sha256
+            )))
+            .child(Label::new(format!(
+                "Canonical PGN: {}",
+                bytes(Some(report.canonical_bytes))
+            )))
     }
 }
 
