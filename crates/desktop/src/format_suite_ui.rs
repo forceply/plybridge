@@ -5,7 +5,6 @@ use super::*;
 use gpui_kit::component::progress::Progress as NativeProgress;
 use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::prelude::FluentBuilder as _;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
