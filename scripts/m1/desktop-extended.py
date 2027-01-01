@@ -276,7 +276,10 @@ try:
         press("More drivers…")
         press("Compare Brett export…")
         wait(lambda: has("Benchmark completed: 1 records; 2 measured driver lanes."), "Bundled Brett benchmark did not complete without a chooser", 45)
-        wait(lambda: has("Brett independent format helper (caller-selected)") and sum(1 for n in nodes() if (n["name"] or "").startswith("Verified · ")) == 2, "Independent export lanes not both verified")
+        # Both separate lane measurement labels must be present to assistive
+        # technology, even if their text is identical. GPUI debug aborts on
+        # duplicate accessibility IDs; optimized builds can silently omit one.
+        wait(lambda: has("Brett independent format helper (caller-selected)") and sum(1 for n in nodes() if (n["name"] or "").startswith("Verified · ")) == 2, "Independent export lanes not both verified and accessible")
         assert not has("Not equivalent / failed") and not has("Not ranked")
         checks["keyboard_bundled_brett_benchmark"] = True
         screenshot("desktop-brett-benchmark.png")
@@ -297,8 +300,10 @@ try:
         assert "Open source…" in focused()
         navigate("Choose destination…")
         assert "Choose destination…" in focused()
+        screenshot("desktop-dark-200-destination-focus.png")
         navigate("Show technical details")
         assert "Show technical details" in focused()
+        screenshot("desktop-dark-200-technical-focus.png")
         checks["text_200"] = True
         for percent in (175, 150, 125, 100):
             press("Smaller text")

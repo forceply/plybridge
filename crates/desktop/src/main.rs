@@ -907,6 +907,10 @@ impl Render for Workspace {
                     core::BenchmarkStatus::Unavailable => "Unavailable",
                 };
                 let mut lane_card = div()
+                    // Label's default id is its call site. Repeated sibling
+                    // lanes require stable distinct accessibility identities,
+                    // even when their status or measurement text is identical.
+                    .id(("benchmark-lane-card", index))
                     .v_flex()
                     .gap_1()
                     .p_3()
@@ -918,7 +922,10 @@ impl Render for Workspace {
                             .font_semibold()
                             .id(("benchmark-lane", index)),
                     )
-                    .child(Label::new(format!("{status} · {measurement}")));
+                    .child(
+                        Label::new(format!("{status} · {measurement}"))
+                            .id(("benchmark-lane-measurement", index)),
+                    );
                 if let Some(reason) = &lane.reason {
                     lane_card =
                         lane_card.child(Label::new(reason.clone()).id(("lane-reason", index)));
