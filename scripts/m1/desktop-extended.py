@@ -411,6 +411,18 @@ try:
         dialog("Open source")
         wait(lambda: "Open source…" in focused(), "Focus not restored after cancelling source dialog")
         checks["cancel_open_focus"] = True
+        # A real recognized extension with an invalid native body must produce
+        # a recoverable inspection error, not a fake empty or usable preview.
+        invalid_source = directory / "invalid.pbyte"
+        invalid_source.write_bytes(b"Not a PlyByte database.\n")
+        invalid_hash = hashlib.sha256(invalid_source.read_bytes()).hexdigest()
+        press("Open source…")
+        dialog("Open source", invalid_source)
+        wait(lambda: has("Inspection failed:") and enabled_button("Open source…"), "Invalid source recovery missing")
+        assert not has("Start conversion") and not has("Choose destination…")
+        assert hashlib.sha256(invalid_source.read_bytes()).hexdigest() == invalid_hash
+        screenshot("desktop-inspection-error.png")
+        checks["inspection_error_recovery"] = True
         press("Open source…")
         dialog("Open source", source)
         wait(lambda: has("Alice Example"), "Real source preview missing")
@@ -433,6 +445,7 @@ try:
         wait(lambda: "Choose destination…" in focused(), "Destination focus not restored")
         checks["destination_dialog_focus"] = True
         wait(lambda: enabled_button("Start conversion"), "Admitted destination action not enabled")
+        screenshot("desktop-destination-ready.png")
         press("Start conversion")
         wait(lambda: has("Completed: 3 records; verification passed; 0 lost fields."), "Keyboard conversion did not complete")
         wait(lambda: disabled_button("Start conversion"), "Completed destination action remains enabled")
@@ -618,6 +631,7 @@ try:
         wait(lambda: has("Ready to convert."), "Cancellation destination preflight missing")
         press("Start conversion")
         wait(lambda: has("Cancel operation"), "No Cancel button during conversion")
+        screenshot("desktop-conversion-running.png")
         press("Cancel operation")
         wait(lambda: has("Cancelled:"), "No cancelled terminal outcome", 30)
         assert not cancelled.exists()
@@ -699,6 +713,7 @@ try:
                                      "PGN evidence — Verified", "PlyByte evidence — Verified"))
         assert has("Count / statistics:") and has("first page:")
         assert has("Canonical logical digest:")
+        screenshot("desktop-format-suite-evidence.png")
         press("Hide comparison evidence")
         wait(lambda: not has("Builder:"), "Detailed evidence did not collapse")
         suite_receipt = directory / "format-comparison.json"
@@ -725,6 +740,13 @@ try:
         navigate("Show comparison evidence")
         assert_format_summary_visible()
         screenshot("desktop-format-suite-summary-100.png")
+        xdo("windowsize", main_window, 1380, 920)
+        wait(lambda: window_size() == (1380, 920), "Wide comparison window not settled")
+        navigate("Show comparison evidence")
+        assert_format_summary_visible()
+        screenshot("desktop-format-suite-wide.png")
+        xdo("windowsize", main_window, 1160, 820)
+        wait(lambda: window_size() == (1160, 820), "Default comparison window not restored")
         press("Convert")
         wait(lambda: has("Start conversion") and has("Cancellation fixture"), "Conversion workspace was not preserved")
         checks["format_suite_mode_preserved"] = True
