@@ -30,7 +30,7 @@ The application SHALL stage benchmark data in a new owned scratch directory with
 
 #### Scenario: User cancellation or resource failure
 - **WHEN** a benchmark is cancelled or cannot continue within admitted resource limits
-- **THEN** stop bounded work, reap child processes, remove only owned disposable temporary files and disclose honest partial results, unmeasured lanes and any cleanup failure.
+- **THEN** stop bounded work, reap child processes, remove only owned disposable temporary files and disclose interruption and any cleanup failure; do not rank incomplete work. If partial results are retained, clearly identify completed and unmeasured lanes.
 
 #### Scenario: Requested large preset not qualified
 - **WHEN** 1M or 10M records are requested but actual source, storage, parser, writer, index or verification constraints do not permit full equivalent work
