@@ -57,3 +57,7 @@ Strict authored portable PGN is independently streamed, fully verified against t
 ## Integrated benchmarks and evidence
 
 The source-first desktop offers native full logical read and representative query benchmarks. **More drivers…** exposes independent export comparisons and fresh verified SI4 write comparison against official installed tkscid. Results distinguish verified, verified projection, invalid and unavailable; no invalid output gets a speed ranking. The detailed definitions, known native score semantics, preparation, exact membership/digests and timing contract are in [benchmarks.md](benchmarks.md).
+
+## Native review package (not a release)
+
+The manual candidate-only packaging workflow builds optimized CLI/desktop and the separate MIT Brett helper, verifies complete target-specific license/source inventories and produces an ad hoc-signed macOS `.app`, unsigned Windows portable ZIP, or Linux archive only after actual archive readback and extracted entry-point checks. Each package includes GPL source/archive reference, exact dependency identities, standalone driver notices and checksums, and a short `READ-ME.txt`. The Linux packaged desktop must pass the real keyboard/chooser/AT-SPI interaction harness; Mac/Windows real native screen reader and device acceptance are not inferred from binary/CLI tests. No automatic publication or installer. Missing required source/license evidence holds the package. The independent CBTool, PGN-extract and official Scid programs remain user-installed optional tools.

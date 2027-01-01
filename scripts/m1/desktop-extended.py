@@ -266,6 +266,21 @@ try:
         checks["keyboard_brett_writer"] = True
         screenshot("desktop-brett-writer.png")
         press("Hide more drivers")
+        # Select the bundled independent helper for a truly comparable
+        # comment-free export workflow. No native chooser should be needed.
+        bench_source = directory / "benchmark-source.pgn"
+        bench_source.write_text('[Event "Brett benchmark fixture"]\n[Site "Lab"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 1-0\n', encoding="utf-8")
+        press("Open source…")
+        dialog("Open source", bench_source)
+        wait(lambda: has("Brett benchmark fixture"), "Independent export source preview missing")
+        press("More drivers…")
+        press("Compare Brett export…")
+        wait(lambda: has("Benchmark completed: 1 records; 2 measured driver lanes."), "Bundled Brett benchmark did not complete without a chooser", 45)
+        wait(lambda: has("Brett independent format helper (caller-selected)") and sum(1 for n in nodes() if (n["name"] or "").startswith("Verified · ")) == 2, "Independent export lanes not both verified")
+        assert not has("Not equivalent / failed") and not has("Not ranked")
+        checks["keyboard_bundled_brett_benchmark"] = True
+        screenshot("desktop-brett-benchmark.png")
+        press("Hide more drivers")
         # Application theme only, no system preference changes.
         if has("Dark appearance"):
             press("Dark appearance")
