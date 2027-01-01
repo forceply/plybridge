@@ -1,0 +1,120 @@
+[Event "SyntheticEvent00"]
+[Site "SyntheticVenue00"]
+[Date "1998.01.01"]
+[Round "1"]
+[White "Player000"]
+[Black "Player001"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 7. Bb3 d6 8. c3 O-O 1-0
+
+[Event "SyntheticEvent01"]
+[Site "SyntheticVenue01"]
+[Date "2015.01.04"]
+[Round "1"]
+[White "Player001"]
+[Black "Player002"]
+[Result "0-1"]
+
+1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Bg5 Be7 5. e3 O-O 6. Nf3 h6 7. Bh4 b6 8. cxd5 exd5 0-1
+
+[Event "SyntheticEvent02"]
+[Site "SyntheticVenue02"]
+[Date "2003.01.07"]
+[Round "1"]
+[White "Player002"]
+[Black "Player003"]
+[Result "1/2-1/2"]
+
+1. c4 e5 2. Nc3 Nf6 3. g3 d5 4. cxd5 Nxd5 5. Bg2 Nb6 6. Nf3 Nc6 7. O-O Be7 1/2-1/2
+
+[Event "SyntheticEvent03"]
+[Site "SyntheticVenue03"]
+[Date "2020.01.10"]
+[Round "1"]
+[White "Player003"]
+[Black "Player004"]
+[Result "1-0"]
+
+1. Nf3 d5 2. g3 Nf6 3. Bg2 g6 4. O-O Bg7 5. d3 O-O 6. Nbd2 c5 7. e4 Nc6 1-0
+
+[Event "SyntheticEvent04"]
+[Site "SyntheticVenue04"]
+[Date "2008.01.13"]
+[Round "1"]
+[White "Player004"]
+[Black "Player005"]
+[Result "0-1"]
+
+1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6 6. Be3 e5 7. Nb3 Be7 8. f3 O-O 0-1
+
+[Event "SyntheticEvent05"]
+[Site "SyntheticVenue05"]
+[Date "2025.01.16"]
+[Round "1"]
+[White "Player005"]
+[Black "Player006"]
+[Result "1/2-1/2"]
+
+1. e4 e6 2. d4 d5 3. Nc3 Nf6 4. e5 Nfd7 5. f4 c5 6. Nf3 Nc6 7. Be3 cxd4 8. Nxd4 Bc5 1/2-1/2
+
+[Event "SyntheticEvent06"]
+[Site "SyntheticVenue06"]
+[Date "2013.01.19"]
+[Round "1"]
+[White "Player006"]
+[Black "Player007"]
+[Result "1-0"]
+
+1. d4 d5 2. c4 dxc4 3. Qa4+ Qd7 4. Qxd7+ Bxd7 5. e3 b5 6. a4 c6 7. axb5 cxb5 1-0
+
+[Event "SyntheticEvent07"]
+[Site "SyntheticVenue07"]
+[Date "2001.01.22"]
+[Round "1"]
+[White "Player007"]
+[Black "Player008"]
+[Result "0-1"]
+
+1. e4 d5 2. exd5 Qxd5 3. Nc3 Qe5+ 4. Qe2 Qxe2+ 5. Bxe2 Nc6 6. Nf3 Bf5 7. d3 O-O-O 0-1
+
+[Event "SyntheticEvent08"]
+[Site "SyntheticVenue08"]
+[Date "2018.01.25"]
+[Round "1"]
+[White "Player008"]
+[Black "Player009"]
+[Result "1/2-1/2"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Nc3 Nxe4 8. O-O Bxc3 9. d5 Bf6 1/2-1/2
+
+[Event "SyntheticEvent09"]
+[Site "SyntheticVenue09"]
+[Date "2006.01.28"]
+[Round "1"]
+[White "Player009"]
+[Black "Player010"]
+[Result "1-0"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Be2 e5 7. O-O Nc6 8. d5 Ne7 1-0
+
+[Event "SyntheticEvent10"]
+[Site "SyntheticVenue10"]
+[Date "2023.01.03"]
+[Round "1"]
+[White "Player010"]
+[Black "Player011"]
+[Result "0-1"]
+
+1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Bf5 5. Ng3 Bg6 6. h4 h6 7. Nf3 Nd7 8. h5 Bh7 0-1
+
+[Event "SyntheticEvent11"]
+[Site "SyntheticVenue11"]
+[Date "2011.01.06"]
+[Round "1"]
+[White "Player011"]
+[Black "Player012"]
+[Result "1/2-1/2"]
+
+1. d4 d5 2. c4 c6 3. Nf3 Nf6 4. Nc3 dxc4 5. a4 Bf5 6. e3 e6 7. Bxc4 Bb4 8. O-O O-O 1/2-1/2
+

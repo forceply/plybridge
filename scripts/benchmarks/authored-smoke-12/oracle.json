@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "kind": "synthetic-authored-portable-seven-tag-roster",
+  "description": "Repeated original synthetic standard-start mainlines; no annotations, variants, custom starts or unknown results. No claim of real game distribution.",
+  "records": 12,
+  "source_bytes": 2768,
+  "source_sha256": "6b9030edac3a7dd67e157e636b50dac4bd2d7993f10096f50f4feeed0003b1f6",
+  "template_count": 12,
+  "template_occurrences": {
+    "0": 1,
+    "1": 1,
+    "2": 1,
+    "3": 1,
+    "4": 1,
+    "5": 1,
+    "6": 1,
+    "7": 1,
+    "8": 1,
+    "9": 1,
+    "10": 1,
+    "11": 1
+  },
+  "results": {
+    "1-0": 4,
+    "0-1": 4,
+    "1/2-1/2": 4
+  },
+  "player": "Player000",
+  "since_year": 2000,
+  "position_fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+  "cases": {
+    "Player (either colour, folded exact name)": {
+      "count": 1,
+      "ordinal_membership_sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+    },
+    "Year at or after given year": {
+      "count": 11,
+      "ordinal_membership_sha256": "1d97575b32dcc0fbf7588bf039326fb339d5d1548a106b8158afadf40147e094"
+    },
+    "Exact position (mainline)": {
+      "count": 6,
+      "ordinal_membership_sha256": "703c29993150b657ba6f62d4f72fd7eb895c8fa70981d04a412e7ef341a2c4c7"
+    },
+    "Queenless material (both sides, mainline)": {
+      "count": 2,
+      "ordinal_membership_sha256": "6b2e10cb2111114ce942174c38e7ea38864cc364a8fe95c66869c85888d812da"
+    },
+    "Player AND exact position": {
+      "count": 1,
+      "ordinal_membership_sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+    },
+    "Opening explorer (first mainline occurrence)": {
+      "count": 6,
+      "ordinal_membership_sha256": null
+    }
+  },
+  "explorer_expected_by_san_and_result": {
+    "c5|0-1": 1,
+    "c6|0-1": 1,
+    "d5|0-1": 1,
+    "e5|1-0": 1,
+    "e5|1/2-1/2": 1,
+    "e6|1/2-1/2": 1
+  },
+  "ordinal_digest_definition": "SHA-256 of selected zero-based playable stream ordinals in ascending order, unsigned little-endian u64. Explorer uses move/ply words in app digest; independent fixture oracle states counts and SAN/result buckets only."
+}
