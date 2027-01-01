@@ -93,7 +93,8 @@ fn available_space(_: &Path) -> Result<u64> {
 
 /// Preserve the raw I/O cause until the Windows live-tree retry decision.
 /// Policy failures, the scratch root itself, and the volume check never retry.
-enum ScanFailure {
+#[derive(Debug)]
+pub(crate) enum ScanFailure {
     Io {
         operation: &'static str,
         path: PathBuf,
@@ -103,7 +104,12 @@ enum ScanFailure {
     Policy(crate::Failure),
 }
 impl ScanFailure {
-    fn io(operation: &'static str, path: &Path, error: std::io::Error, descendant: bool) -> Self {
+    pub(crate) fn io(
+        operation: &'static str,
+        path: &Path,
+        error: std::io::Error,
+        descendant: bool,
+    ) -> Self {
         Self::Io {
             operation,
             path: path.to_owned(),
@@ -111,7 +117,7 @@ impl ScanFailure {
             descendant,
         }
     }
-    fn into_failure(self) -> crate::Failure {
+    pub(crate) fn into_failure(self) -> crate::Failure {
         match self {
             Self::Io {
                 operation,
@@ -198,7 +204,7 @@ fn observed_bytes_once(path: &Path, budget: u64) -> std::result::Result<u64, Sca
 }
 
 const WINDOWS_SCAN_RETRIES: usize = 4;
-const WINDOWS_SCAN_RETRY_DELAY: Duration = Duration::from_millis(25);
+pub(crate) const WINDOWS_SCAN_RETRY_DELAY: Duration = Duration::from_millis(25);
 
 /// Windows may temporarily deny a second handle while a helper is deleting
 /// or renaming an enumerated staging member (ERROR_ACCESS_DENIED, Win32 5).
@@ -206,7 +212,7 @@ const WINDOWS_SCAN_RETRY_DELAY: Duration = Duration::from_millis(25);
 /// the entire walk, and require a successful full observation. Persistent
 /// denial still interrupts the suite. The endpoint also requires a complete
 /// final scan and independent source/family readback before admitting results.
-fn retry_observation(
+pub(crate) fn retry_observation(
     windows: bool,
     mut scan: impl FnMut() -> std::result::Result<u64, ScanFailure>,
     mut before_retry: impl FnMut() -> Result<()>,
