@@ -51,7 +51,11 @@ def sha_file(path):
 
 
 def run(*args, cwd):
-    return subprocess.check_output(args, cwd=cwd, encoding="utf-8", errors="strict", stderr=subprocess.PIPE).strip()
+    # Decode in the calling thread. Windows subprocess text-mode reader
+    # threads can swallow UnicodeDecodeError and leave stdout unset.
+    return subprocess.check_output(args, cwd=cwd, stderr=subprocess.PIPE).decode(
+        "utf-8", errors="strict"
+    ).strip()
 
 
 def safe_relative(value):

@@ -11,8 +11,7 @@ out = Path(sys.argv[2]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 meta = json.loads(subprocess.check_output(
     ["cargo", "+1.100.1", "metadata", "--locked", "--format-version", "1", "--manifest-path", str(root / "Cargo.toml")],
-    encoding="utf-8", errors="strict",
-))
+).decode("utf-8", errors="strict"))
 report = []
 for package in sorted(meta["packages"], key=lambda p: (p["name"], p["version"])):
     src = Path(package["manifest_path"]).parent

@@ -33,7 +33,7 @@ TARGETS = {
 
 
 def cmd(*args: str, cwd: Path = ROOT) -> str:
-    return subprocess.check_output(args, cwd=cwd, encoding="utf-8", errors="strict").strip()
+    return subprocess.check_output(args, cwd=cwd).decode("utf-8", errors="strict").strip()
 
 
 def digest(path: Path) -> str:
