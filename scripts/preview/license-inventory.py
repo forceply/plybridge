@@ -478,6 +478,60 @@ def apply_overrides(root, package, source_info, vcs, overrides, found, primary):
     return primary
 
 
+def apply_exact_debian_source_notice(root, package, source_info, found, primary):
+    """SeaHash 4.1.0 only: byte-identical official Debian orig archive.
+
+    This is Debian's published copyright record, not an upstream LICENSE
+    file. Preserve all original text and the separation of upstream Files: *
+    and Debian packaging copyright, not a fabricated MIT header.
+    """
+    if (package["name"], package["version"]) != ("seahash", "4.1.0"):
+        return primary
+    expected = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
+    if (package.get("source") != REGISTRY or package.get("license") != "MIT"
+            or source_info.get("archive_sha256") != expected
+            or not source_info.get("archive_checksum_verified")):
+        raise ValueError("Debian source corroboration does not match exact registry archive")
+    evidence = root / "scripts/preview/license-evidence"
+    copyright_sha = "268296361f3ec03e3dfb8a893c35318226119c818f5e8b7866d209e24beda60f"
+    dsc_sha = "bc60af49bc098ed417bb8a85bdfe10a1390cb2389a6e5b2130fa0081e8c82f5f"
+    def pinned(name, checksum):
+        path = evidence / name
+        if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(evidence):
+            raise ValueError("missing exact Debian source notice corroboration")
+        data = path.read_bytes()
+        if sha(data) != checksum:
+            raise ValueError("Debian source corroboration checksum mismatch")
+        check_text(data, name)
+        return data
+    copyright = pinned("seahash-4.1.0-debian-copyright.txt", copyright_sha)
+    dsc = pinned("seahash-4.1.0-1-debian.dsc", dsc_sha)
+    if (f"{expected} 31976 rust-seahash_4.1.0.orig.tar.gz".encode() not in dsc
+            or b"Upstream-Name: seahash" not in copyright
+            or b"Files: *" not in copyright or b"Files: debian/*" not in copyright
+            or b"2019-2021 ticki" not in copyright or b"2019-2021 Tom Almeida" not in copyright
+            or b"License: MIT" not in copyright
+            or b"Permission is hereby granted" not in copyright
+            or b"THE SOFTWARE IS PROVIDED" not in copyright):
+        raise ValueError("Debian source notice does not contain exact verified copyright and grant")
+    key = "downstream/debian-copyright.txt"
+    if key in found:
+        raise ValueError("duplicate Debian source corroboration output")
+    found[key] = (copyright, {
+        "kind": "exact-byte-downstream-source-copyright",
+        "url": "https://metadata.ftp-master.debian.org/changelogs/main/r/rust-seahash/rust-seahash_4.1.0-1_copyright",
+        "version": "4.1.0-1",
+        "not_an_upstream_package_file": True,
+        "source_archive_url": "https://deb.debian.org/debian/pool/main/r/rust-seahash/rust-seahash_4.1.0.orig.tar.gz",
+        "source_archive_sha256": expected,
+        "source_archive_byte_identical_to_registry": True,
+        "source_description_url": "https://deb.debian.org/debian/pool/main/r/rust-seahash/rust-seahash_4.1.0-1.dsc",
+        "source_description_sha256": dsc_sha,
+        "reason": "Official Debian orig.tar.gz is byte-identical to the exact locked crate. Full downstream record separately gives upstream and Debian packaging copyright plus MIT text. DSC digest checked against fetched file; PGP signature not independently verified.",
+    })
+    return True
+
+
 def public_package_id(package):
     # Workspace Cargo IDs embed a local filesystem URL. Preserve an exact,
     # deterministic source-qualified identity without leaking host paths.
@@ -552,6 +606,7 @@ def inventory(root, output, target, cargo_home, toolchain):
             if grant is not None:
                 primary = apply_canonical_grant(root, package, grant, found)
                 source_info["documented_license_choice"] = grant["chosen_license"]
+            primary = apply_exact_debian_source_notice(root, package, source_info, found, primary)
             if not found or not primary:
                 raise ValueError("no complete package primary license text; exact pinned official evidence required")
             spdx = package.get("license")
