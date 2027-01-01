@@ -235,7 +235,16 @@ impl Workspace {
 
     fn suite_changed(&mut self, cx: &mut Context<Self>) {
         self.suite.clear_report();
-        self.suite_status = "Review the benchmark settings.".into();
+        self.suite_status = if self.suite.source.is_none() {
+            "Choose a benchmark PGN."
+        } else if self.suite.formats.len() < 2 {
+            "Select another format to compare."
+        } else if self.suite.record_limit > 100_000 && self.suite.scratch_parent.is_none() {
+            "Choose a scratch folder for this scale."
+        } else {
+            "Ready to compare."
+        }
+        .into();
         cx.notify();
     }
 
@@ -276,6 +285,7 @@ impl Workspace {
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
+        pinned: bool,
     ) -> Stateful<Div> {
         let scale = self.scale as f32 / 100.;
         let h = px(44. * scale);
@@ -342,12 +352,15 @@ impl Workspace {
                     )
                     .child(source_button),
             )
-            .when(self.suite.report.is_none(), |card| {
-                card.child(
-                    Label::new("Same games in every format. Source stays unchanged.")
-                        .id("suite-source-scope"),
-                )
-            });
+            .when(
+                self.suite.report.is_none() && self.suite.source.is_none(),
+                |card| {
+                    card.child(
+                        Label::new("Same games in every format. Source stays unchanged.")
+                            .id("suite-source-scope"),
+                    )
+                },
+            );
         // At ordinary widths two format tiles per row avoid four giant blank
         // buttons. At enlarged/narrow widths stack without shrinking the text.
         let two_tiles = window.viewport_size().width >= px(740. * scale);
@@ -477,18 +490,12 @@ impl Workspace {
                 ))
                 .font_semibold(),
             )
-            .child(Label::new(
-                self.suite.scratch_parent.as_deref().map_or_else(
-                    || {
-                        if needs_folder {
-                            "Choose a scratch folder for million-game comparisons.".into()
-                        } else {
-                            "Scratch: system temporary folder".into()
-                        }
-                    },
-                    |path| format!("Scratch: {}", path.display()),
-                ),
-            ))
+            .when(needs_folder, |settings| {
+                settings.child(Label::new("Scratch folder required at this scale."))
+            })
+            .when_some(self.suite.scratch_parent.as_deref(), |settings, path| {
+                settings.child(Label::new(format!("Scratch: {}", name(path))))
+            })
             .child(
                 div()
                     .h_flex()
@@ -535,6 +542,12 @@ impl Workspace {
                     ),
             );
         if self.suite.show_advanced {
+            settings = settings.child(Label::new(
+                self.suite.scratch_parent.as_deref().map_or_else(
+                    || "Scratch: system temporary folder".into(),
+                    |path| format!("Scratch: {}", path.display()),
+                ),
+            ));
             let mut budgets = div().h_flex().flex_wrap().gap_2();
             for (gib, id, label) in [
                 (1, "budget1", "1 GiB"),
@@ -585,51 +598,12 @@ impl Workspace {
                 .child(Label::new("Repeated measured read and query runs")).child(runs)
                 .child(Label::new("Large inputs or unsupported queries can be refused safely. Smaller files use their actual game count."));
         }
-        let action = if busy {
-            Button::new("suite-operation")
-                .label(if self.operation_progress.cancelling() {
-                    "Cancelling…"
-                } else {
-                    "Cancel format benchmark"
-                })
-                .disabled(self.operation_progress.cancelling())
-                .icon(IconName::Square)
-                .h(px(56. * scale))
-                .track_focus(&self.suite_operation_focus)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.request_cancel(cx);
-                }))
-        } else {
-            Button::new("suite-operation")
-                .label("Start format benchmark")
-                .icon(IconName::Play)
-                .h(px(56. * scale))
-                .primary()
-                .track_focus(&self.suite_operation_focus)
-                .disabled(!self.suite.ready())
-                .on_click(cx.listener(|this, _, w, cx| this.start_format_suite(w, cx)))
-        };
-        let mut action_card = div()
-            .id("suite-action-card")
-            .v_flex()
-            .gap_2()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .pt_3()
-            .child(reveal.wrap(action.w_full()))
-            .child(
-                LiveRegion::new("format-suite-status", self.suite_status.clone()).font_semibold(),
-            );
-        if busy {
-            action_card = action_card.child(
-                self.operation_bar("suite-progress", "Format benchmark phase progress")
-                    .w_full(),
-            );
-        }
-        let settings = settings.child(action_card);
+        let settings = settings.when(!pinned, |settings| {
+            settings.child(self.render_suite_action(cx, false))
+        });
         // Keep a coherent, responsive main workspace with a compact settings
-        // inspector. Actual results replace setup; the source action stays
-        // in its original position and rerunning or changing options is explicit.
+        // inspector. Actual results replace setup; source and formats stay
+        // discoverable; the primary action has one identity.
         let mut content = div()
             .id("suite-workspace")
             .v_flex()
@@ -638,8 +612,8 @@ impl Workspace {
                 content.child(
                     Label::new("Compare database formats")
                         .id("suite-page-heading")
-                        .text_2xl()
-                        .line_height(rems(1.8))
+                        .text_xl()
+                        .line_height(rems(1.6))
                         .font_semibold(),
                 )
             })
@@ -665,6 +639,67 @@ impl Workspace {
             content = content.child(pair);
         }
         content
+    }
+
+    pub(super) fn render_suite_action(
+        &self,
+        cx: &mut Context<Self>,
+        pinned: bool,
+    ) -> Stateful<Div> {
+        let scale = self.scale as f32 / 100.;
+        let busy = self.busy();
+        let action = if busy {
+            Button::new("suite-operation")
+                .label(if self.operation_progress.cancelling() {
+                    "Cancelling…"
+                } else {
+                    "Cancel format benchmark"
+                })
+                .disabled(self.operation_progress.cancelling())
+                .icon(IconName::Square)
+                .h(px(if pinned { 48. * scale } else { 56. * scale }))
+                .track_focus(&self.suite_operation_focus)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.request_cancel(cx);
+                }))
+        } else {
+            Button::new("suite-operation")
+                .label("Start format benchmark")
+                .icon(IconName::Play)
+                .h(px(if pinned { 48. * scale } else { 56. * scale }))
+                .primary()
+                .track_focus(&self.suite_operation_focus)
+                .disabled(!self.suite.ready())
+                .on_click(cx.listener(|this, _, w, cx| this.start_format_suite(w, cx)))
+        };
+        let action = action.w_full();
+        let mut action_card = div()
+            .id("suite-action-card")
+            .v_flex()
+            .gap_2()
+            .w_full()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .when(pinned, |card| card.px_4().py_2().bg(cx.theme().background))
+            .when(!pinned, |card| card.pt_3())
+            .child(if pinned {
+                // Already visible outside the scroll region. Do not let
+                // focusing this control scroll the separate settings pane.
+                action.into_any_element()
+            } else {
+                self.focus_reveal.wrap(action).into_any_element()
+            })
+            .child(
+                LiveRegion::new("format-suite-status", self.suite_status.clone()).font_semibold(),
+            );
+        if busy {
+            action_card = action_card.child(
+                self.operation_bar("suite-progress", "Format benchmark phase progress")
+                    .w_full(),
+            );
+        }
+        action_card
     }
 
     fn render_format_report(

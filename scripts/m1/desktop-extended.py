@@ -200,6 +200,42 @@ def assert_unique_format_labels(names):
     checks.setdefault("format_suite_unique_labels", []).append(list(names))
 
 
+def comparison_action_bounds():
+    data, accessibles = at.tree(app)
+    matches = []
+    for item, node in zip(data, accessibles):
+        if item["name"] != "Start format benchmark" or item["role"] != "push button":
+            continue
+        component = node.get_component_iface()
+        assert component is not None, "Primary comparison action lacks geometry"
+        rect = component.get_extents(at.Atspi.CoordType.WINDOW)
+        matches.append({"name": item["name"], "role": item["role"], "x": rect.x,
+                        "y": rect.y, "width": rect.width, "height": rect.height})
+    assert len(matches) == 1, "Comparison must have one real primary action"
+    return matches[0]
+
+
+def assert_comparison_pinned_action(scale, focused_name, prior=None):
+    width, height = window_size()
+    minimum = int(42 * scale / 100)
+    def observed():
+        action = comparison_action_bounds()
+        control = focused_control_rect(focused_name)
+        if not in_viewport(action, width, height, minimum):
+            return None
+        if not in_viewport(control, width, height, minimum):
+            return None
+        if control["name"] != action["name"] and control["y"] + control["height"] > action["y"] - 2:
+            return None
+        # It stays in the bottom strip while the settings pane scrolls.
+        if action["y"] < height * .67 or (prior and action != prior):
+            return None
+        return {"window": [width, height], "scale": scale, "action": action, "focused": control}
+    evidence = wait(observed, f"Persistent comparison action/focus overlap at {scale}% beside {focused_name}", 5)
+    checks.setdefault("comparison_action_strip_geometry", []).append(evidence)
+    return evidence["action"]
+
+
 def assert_format_summary_visible():
     # These are real accessible summary labels, not matching buried detailed
     # query cards. Both must be in the client viewport at the same time.
@@ -989,10 +1025,12 @@ try:
         press("Up to 100K")
         press("Choose scratch folder…")
         dialog("Choose scratch folder", suite_scratch, folder=True)
-        wait(lambda: has(str(suite_scratch)), "Explicit scratch folder missing")
-        assert_unique_format_labels((f"Scratch: {suite_scratch}",))
+        wait(lambda: has("Scratch: format-suite-scratch"), "Explicit scratch folder summary missing")
+        assert_unique_format_labels(("Scratch: format-suite-scratch",))
+        assert not has(str(suite_scratch)), "Default setup exposes unnecessary full scratch path"
         press("Resource options")
-        wait(lambda: has("1 run"), "Resource options missing")
+        wait(lambda: has("1 run") and has(str(suite_scratch)), "Resource options or full selected path missing")
+        assert_unique_format_labels((f"Scratch: {suite_scratch}",))
         assert_unique_format_labels(("Source PGN", "Formats", "Scale and resources",
                                      "Maximum scratch space (not preallocated)", "Repeated measured read and query runs"))
         press("1 run")
@@ -1002,8 +1040,12 @@ try:
         wait(lambda: window_size() == (760, 820), "Narrow comparison setup not settled")
         focus_geometry_minheight = 40
         navigate("Open benchmark PGN…")
+        action = assert_comparison_pinned_action(100, "Open benchmark PGN…")
         screenshot("desktop-format-suite-narrow-setup.png")
+        navigate("Resource options")
+        assert_comparison_pinned_action(100, "Resource options", action)
         navigate("Start format benchmark")
+        assert_comparison_pinned_action(100, "Start format benchmark", action)
         screenshot("desktop-format-suite-narrow-action.png")
         focus_geometry_minheight = None
         xdo("windowsize", main_window, 1160, 820)
@@ -1013,8 +1055,35 @@ try:
             wait(lambda: has(f"Text size {percent}%"), f"Benchmark text scale {percent}% missing")
         focus_geometry_minheight = 84
         navigate("Open benchmark PGN…")
+        action = assert_comparison_pinned_action(200, "Open benchmark PGN…")
         screenshot("desktop-format-suite-200.png")
+        navigate("Resource options")
+        assert_comparison_pinned_action(200, "Resource options", action)
+        xdo("windowsize", main_window, 760, 820)
+        wait(lambda: window_size() == (760, 820), "Narrow enlarged comparison not settled")
+        navigate("Open benchmark PGN…")
+        action = assert_comparison_pinned_action(200, "Open benchmark PGN…")
+        screenshot("desktop-format-suite-narrow-200-pinned.png")
+        navigate("Resource options")
+        assert_comparison_pinned_action(200, "Resource options", action)
         navigate("Start format benchmark")
+        assert_comparison_pinned_action(200, "Start format benchmark", action)
+        # Tiny height deliberately switches the same button back into the
+        # scroll document. Real Tab navigation must still expose the entire
+        # action and it must remain unique.
+        xdo("windowsize", main_window, 760, 560)
+        wait(lambda: window_size() == (760, 560), "Tiny fallback comparison not settled")
+        navigate("Open benchmark PGN…")
+        width, height = window_size()
+        assert not in_viewport(comparison_action_bounds(), width, height, 84), "Tiny fallback still pins action over content"
+        navigate("Start format benchmark")
+        assert in_viewport(comparison_action_bounds(), width, height, 84)
+        checks["comparison_tiny_inline_action"] = True
+        screenshot("desktop-format-suite-tiny-inline.png")
+        xdo("windowsize", main_window, 1160, 820)
+        wait(lambda: window_size() == (1160, 820), "Comparison setup restore not settled")
+        navigate("Start format benchmark")
+        assert_comparison_pinned_action(200, "Start format benchmark")
         screenshot("desktop-format-suite-start-focus.png")
         key("Return")
         wait(lambda: has("Format comparison complete"), "Native format comparison did not finish", 90)

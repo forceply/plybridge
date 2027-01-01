@@ -39,6 +39,18 @@ pub(crate) fn relative_read_time(time: f64, best: f64, multiline: bool) -> Strin
     }
 }
 
+/// Reserve a separate primary action strip only when the scaled viewport
+/// leaves ample room to read and navigate settings. Tiny windows retain
+/// the exact same inline action in the scrollable document.
+pub(crate) fn pin_comparison_action(width: f32, height: f32, scale: f32) -> bool {
+    scale.is_finite()
+        && scale > 0.
+        && width.is_finite()
+        && height.is_finite()
+        && width / scale >= 320.
+        && height / scale >= 380.
+}
+
 /// App-owned semantic badge palette, independent of the toolkit's text
 /// inheritance. Labels set their own foreground, so both the tag and its
 /// label must explicitly use the same admitted palette.
@@ -116,6 +128,16 @@ mod tests {
         assert!(contrast(0xfbfbfb, 0x00de9b) < 2.0);
         assert!(badge_palette(Neutral, false).is_none());
         assert!(badge_palette(Neutral, true).is_none());
+    }
+    #[test]
+    fn persistent_action_leaves_room_at_enlarged_and_tiny_viewports() {
+        assert!(pin_comparison_action(760., 820., 1.));
+        assert!(pin_comparison_action(1160., 820., 2.));
+        assert!(pin_comparison_action(760., 820., 2.));
+        assert!(!pin_comparison_action(760., 560., 2.));
+        assert!(!pin_comparison_action(600., 820., 2.));
+        assert!(!pin_comparison_action(760., 820., 0.));
+        assert!(!pin_comparison_action(f32::NAN, 820., 1.));
     }
     #[test]
     fn singular_and_plural_counts() {

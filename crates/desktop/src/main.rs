@@ -946,9 +946,28 @@ impl Render for Workspace {
                     .child(header),
             );
         if self.mode == WorkspaceMode::Compare {
-            return root
-                .child(self.render_format_suite(window, cx))
-                .into_any_element();
+            let viewport = window.viewport_size();
+            let pinned = self.suite.report.is_none()
+                && presentation::pin_comparison_action(
+                    viewport.width.as_f32(),
+                    viewport.height.as_f32(),
+                    scale,
+                );
+            let content = self.render_format_suite(window, cx, pinned);
+            if pinned {
+                // Two sibling regions in normal flow, not an overlay. The
+                // focus reveal handle measures the reduced scroll viewport.
+                return div()
+                    .id("comparison-shell")
+                    .v_flex()
+                    .size_full()
+                    .bg(cx.theme().background)
+                    .text_color(cx.theme().foreground)
+                    .child(root.flex_1().min_h_0().h_auto().child(content))
+                    .child(self.render_suite_action(cx, true))
+                    .into_any_element();
+            }
+            return root.child(content).into_any_element();
         }
         // A real empty/inspection/error state, not a disabled conversion form.
         // The same named source action and focus handle survive state changes.

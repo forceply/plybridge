@@ -48,3 +48,24 @@ Actual native cancellation must still leave the source unchanged, no output
 and no staging residue; the intermediate state is required to be non-actionable
 whenever observable. Native Linux visual/keyboard and real Mac qualification
 remain separate gates.
+
+## Compact comparison hierarchy
+
+A sufficiently tall and wide effective viewport places the single native
+Start/Cancel action and its real status in a nonoverlapping bottom action
+strip. The settings pane is a separate, shorter scroll region; native focus
+reveal must use its actual bounds and focusing the pinned action must not
+scroll the settings pane. At less than 320×380 effective logical size the same
+button and status remain inline and scrollable, rather than obscure content.
+Results continue to replace setup and retain their existing direct rerun,
+settings and receipt actions.
+
+Keep source and selected formats prominent. Show compact scratch budget, run
+count and selected folder name with a visible choose-folder control. The
+existing resource disclosure exposes the full selected path and all resource
+controls; mandatory scratch-folder admission remains explicit at larger
+scales. No change to benchmark configuration, admission, scope, output or
+readout. Native screenshots and keyboard geometry must demonstrate one
+visible action across scrolling at 100% and 200%, narrow enlarged windows,
+and a tiny inline fallback, while preserving all prior results and focus
+checks.
