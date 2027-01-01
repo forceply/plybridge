@@ -1,11 +1,13 @@
 - [x] Define common-corpus comparison, driver scope, resource and ranking requirements.
-- [ ] Implement strict bounded PGN sampling and independent canonical sequence admission, private scratch cleanup.
-- [ ] Implement native PGN/PlyByte/SI4 lanes and optional already-supported verified Brett CBH/2CBH lanes; explicit unsupported/invalid evidence.
-- [ ] Implement same portable read and fixed query workload evidence/admission; storage, conversion/build/preparation and warm/fresh timings separate; only rank measured comparable scope.
-- [ ] Provide shared versioned report and CLI, no overwrite or secret/network output.
-- [ ] Provide first-class native Compare formats mode with progress/cancel, concise result table and accessible details; preserve Convert.
-- [ ] Unit/fixture tests unequal content and membership, unsupported annotations, cancellation, resource/collision/symlink cleanup, scale/actual count.
+- [x] Implement strict bounded PGN sampling and independent canonical sequence admission, private scratch cleanup.
+- [x] Implement native PGN/PlyByte/SI4 lanes and optional already-supported verified Brett CBH/2CBH lanes; explicit unsupported/invalid evidence.
+- [x] Implement same portable read and fixed query workload evidence/admission; storage, conversion/build/preparation and warm/fresh timings separate; only rank measured comparable scope.
+- [x] Provide shared versioned report and CLI, no overwrite or secret/network output.
+- [x] Provide first-class native Compare formats mode with progress/cancel, concise result table and accessible details; preserve Convert.
+- [x] Unit/fixture tests unequal content and membership, unsupported annotations, cancellation, resource/collision/symlink cleanup, scale/actual count.
 - [ ] Actual native CLI and desktop synthetic workflow with keyboard/200%/AT tree and screenshots; independent review of layout and source.
-- [ ] Record qualified exact 100K and separately real representative data results, actual time/space and parity.
+- [x] Record exact 100K five-format authored fixture results, including prior invalid output and corrected-helper independent parity.
+- [ ] Separately qualify representative real data, preserving unsupported authored fields.
+- [ ] Add process-isolated peak memory comparisons using identical work; current shared-process trials cannot attribute retained memory to a single format.
 - [ ] Qualify 1M then 10M on suitable isolated hardware and explicit budgets. List currently unsupported query index/writer large-source lanes without changing safety limits.
 - [ ] Strict OpenSpec, fmt, Clippy, tests and normal public nonpublishing CI; no release without separate owner approval.
