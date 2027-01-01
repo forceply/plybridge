@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tomllib
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 ROOTS = {"plybridge-cli", "plybridge-desktop"}
 LOCAL = ROOTS | {"plybridge-conversion"}
@@ -179,7 +179,7 @@ def exact_tree_ids(tree, packages):
     return found
 
 
-def collect_archive(package, locked_checksum, cargo_home):
+def collect_archive(package, locked_checksum, cargo_home, grant=None):
     name, version = package["name"], package["version"]
     if not SAFE_PART.fullmatch(name) or not SAFE_PART.fullmatch(version):
         raise ValueError("invalid registry package identity")
@@ -198,6 +198,14 @@ def collect_archive(package, locked_checksum, cargo_home):
     declared = package.get("license_file")
     declared = safe_relative(declared) if declared else None
     found, primary, vcs, total = {}, False, None, 0
+    grant_members = {}
+    grant_seen = set()
+    if grant is not None:
+        for proof in grant["grant_files"]:
+            path = str(safe_relative(proof["archive_path"]))
+            if path in grant_members:
+                raise ValueError("duplicate canonical-license grant evidence path")
+            grant_members[path] = proof
     with tarfile.open(archive, mode="r|gz") as tar:
         for member in tar:
             p = safe_relative(member.name)
@@ -207,6 +215,43 @@ def collect_archive(package, locked_checksum, cargo_home):
                 continue
             relative = PurePosixPath(*p.parts[1:])
             is_declared = relative == declared
+            proof = grant_members.get(str(relative))
+            if proof:
+                if str(relative) in grant_seen or not member.isfile():
+                    raise ValueError("duplicate or non-regular canonical-license grant")
+                reader = tar.extractfile(member)
+                if proof.get("first_lines") is not None:
+                    n = proof["first_lines"]
+                    if not isinstance(n, int) or not 1 <= n <= 32:
+                        raise ValueError("invalid source license header bound")
+                    # Read only the exact reviewed lines; not entire source.
+                    lines = reader.read(65536).splitlines(keepends=True)[:n]
+                    if len(lines) != n or any(not line.startswith(b"//") for line in lines):
+                        raise ValueError("source license header is not the reviewed comment block")
+                    data = b"".join(lines)
+                    if b"Copyright" not in data or b"Apache License, Version 2.0" not in data:
+                        raise ValueError("source license header no longer has exact grant/attribution")
+                else:
+                    if member.size > MAX_NOTICE:
+                        raise ValueError("archived grant evidence exceeds bounded text size")
+                    data = reader.read(MAX_NOTICE + 1)
+                if not SHA256.fullmatch(proof["sha256"]) or sha(data) != proof["sha256"]:
+                    raise ValueError("locked archive publisher grant evidence changed")
+                check_text(data, str(relative))
+                if relative == PurePosixPath("Cargo.toml"):
+                    manifest = tomllib.loads(data.decode("utf-8-sig"))["package"]
+                    if (manifest.get("name"), manifest.get("version"), manifest.get("license")) != (
+                        package["name"], package["version"], grant["spdx"]
+                    ):
+                        raise ValueError("locked archive publisher license declaration mismatch")
+                key = "grant/" + str(safe_relative(proof["output"]))
+                if any(k.casefold() == key.casefold() for k in found):
+                    raise ValueError("aliased canonical grant output")
+                found[key] = (data, {"kind": proof["kind"], "archive_path": member.name,
+                                   "first_lines": proof.get("first_lines")})
+                grant_seen.add(str(relative))
+                total += len(data)
+                continue
             if relative == PurePosixPath(".cargo_vcs_info.json"):
                 if not member.isfile() or member.size > 65536:
                     raise ValueError("invalid registry VCS receipt")
@@ -233,6 +278,20 @@ def collect_archive(package, locked_checksum, cargo_home):
             primary |= (is_declared or primary_name(relative)) and primary_complete(data)
     if declared is not None and str(declared) not in found:
         raise ValueError("declared license_file missing from locked archive")
+    if grant is not None and grant_seen != set(grant_members):
+        raise ValueError("incomplete exact publisher grant evidence")
+    if vcs is not None:
+        git = vcs.get("git", {})
+        commit = git.get("sha1")
+        if not SHA1.fullmatch(commit or ""):
+            raise ValueError("invalid registry VCS revision")
+        path_in_vcs = vcs.get("path_in_vcs", "")
+        if not isinstance(path_in_vcs, str):
+            raise ValueError("invalid registry VCS path")
+        if path_in_vcs:
+            safe_relative(path_in_vcs)
+        vcs = {"git": {"sha1": commit, "dirty": bool(git.get("dirty", False))},
+               "path_in_vcs": path_in_vcs}
     return found, primary, vcs, {
         "kind": "registry",
         "source": REGISTRY,
@@ -246,6 +305,8 @@ def clean_public_url(url):
     parts = urlsplit(url)
     if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
         raise ValueError("non-public/credentialed Git source URL not admitted")
+    if any(key not in {"branch", "tag", "rev"} for key, _ in parse_qsl(parts.query)):
+        raise ValueError("unrecognized query parameter in Git source/evidence URL")
     return url
 
 
@@ -330,6 +391,48 @@ def load_overrides(root):
     return out
 
 
+def canonical_grants(root):
+    path = root / "scripts/preview/license-evidence/canonical-apache-grants.json"
+    if not path.is_file():
+        return {}
+    out = {}
+    for item in json.loads(path.read_text()):
+        key = (item["name"], item["version"], item["source"], item["archive_sha256"])
+        if key in out:
+            raise ValueError("duplicate canonical-license publisher grant")
+        # Explicit historical Cargo slash is a dual-license alternative.
+        if item["chosen_license"] != "Apache-2.0" or item["spdx"] not in {
+            "Apache-2.0", "MIT/Apache-2.0", "MIT OR Apache-2.0"
+        } or item["canonical_url"] != "https://www.apache.org/licenses/LICENSE-2.0.txt":
+            raise ValueError("canonical license option is not explicitly granted by publisher")
+        out[key] = item
+    return out
+
+
+def apply_canonical_grant(root, package, grant, found):
+    if package.get("license") != grant["spdx"] or "grant/Cargo.toml" not in found:
+        raise ValueError("canonical-license publisher grant does not match package")
+    evidence_root = root / "scripts/preview/license-evidence"
+    p = evidence_root / safe_relative(grant["canonical_path"])
+    if not p.is_file() or p.is_symlink() or not p.resolve().is_relative_to(evidence_root):
+        raise ValueError("missing authoritative canonical license")
+    text = p.read_bytes()
+    if not SHA256.fullmatch(grant["canonical_sha256"]) or sha(text) != grant["canonical_sha256"]:
+        raise ValueError("canonical license checksum mismatch")
+    if (not primary_complete(text) or b"Apache License" not in text
+            or b"END OF TERMS AND CONDITIONS" not in text):
+        raise ValueError("canonical Apache text appears incomplete")
+    check_text(text, "canonical Apache license")
+    key = "canonical/Apache-2.0.txt"
+    if key in found:
+        raise ValueError("duplicate canonical license output")
+    found[key] = (text, {"kind": "authoritative-standard-license",
+                         "url": grant["canonical_url"], "chosen_license": "Apache-2.0",
+                         "reason": grant["reason"],
+                         "not_an_upstream_package_file": True})
+    return True
+
+
 def apply_overrides(root, package, source_info, vcs, overrides, found, primary):
     """Reviewable, checked-in exact official source evidence only.
 
@@ -343,8 +446,10 @@ def apply_overrides(root, package, source_info, vcs, overrides, found, primary):
     if package.get("license") != item["spdx"]:
         raise ValueError("license evidence SPDX mismatch")
     revision = item["vcs_commit"]
-    if not SHA1.fullmatch(revision) or not vcs or vcs.get("git", {}).get("sha1") != revision:
-        raise ValueError("license evidence VCS mismatch")
+    if (not SHA1.fullmatch(revision) or not vcs
+            or vcs.get("git", {}).get("sha1") != revision
+            or vcs.get("git", {}).get("dirty")):
+        raise ValueError("license evidence VCS mismatch or dirty registry source")
     evidence_root = root / "scripts/preview/license-evidence"
     for notice in item["files"]:
         origin = clean_public_url(notice["url"])
@@ -373,13 +478,28 @@ def apply_overrides(root, package, source_info, vcs, overrides, found, primary):
     return primary
 
 
-def package_notice_slug(package):
-    # Name/version plus exact full Cargo ID hash prevents source collisions.
-    # Use only portable filename characters; do not write raw dependency IDs.
+def public_package_id(package):
+    # Workspace Cargo IDs embed a local filesystem URL. Preserve an exact,
+    # deterministic source-qualified identity without leaking host paths.
+    source = package.get("source")
     name, version = package["name"], package["version"]
     if not SAFE_PART.fullmatch(name) or not SAFE_PART.fullmatch(version):
         raise ValueError("invalid package output identity")
-    return f"{name}-{version}-{sha(package['id'].encode())[:12]}"
+    if source is None:
+        if name not in LOCAL:
+            raise ValueError("unexpected local package in app graph")
+        source = "workspace"
+    elif source.startswith("git+"):
+        clean_public_url(source.removeprefix("git+").split("#", 1)[0])
+    elif source != REGISTRY:
+        raise ValueError("unapproved registry in app graph")
+    return f"{source}#{name}@{version}"
+
+
+def package_notice_slug(package):
+    # Name/version plus source-qualified public ID hash prevents collisions.
+    identity = public_package_id(package)
+    return f"{package['name']}-{package['version']}-{sha(identity.encode())[:12]}"
 
 
 def inventory(root, output, target, cargo_home, toolchain):
@@ -403,8 +523,9 @@ def inventory(root, output, target, cargo_home, toolchain):
     exact = exact_tree_ids(tree, reachable)
     # Cargo metadata can include dev-unified optional features; only packages
     # in the same selected-root normal/build target tree are admitted.
-    extra = sorted(set(reachable) - exact)
+    extra = sorted(public_package_id(reachable[pid]) for pid in set(reachable) - exact)
     overrides = load_overrides(root)
+    canonical = canonical_grants(root)
     problems, staged, packages, sources, total = [], [], [], [], 0
     for pid in sorted(exact):
         package = reachable[pid]
@@ -416,8 +537,11 @@ def inventory(root, output, target, cargo_home, toolchain):
             if lock is None:
                 raise ValueError("exact identity missing from Cargo.lock")
             source = package.get("source")
+            grant = canonical.get((name, version, source, lock.get("checksum")))
             if source == REGISTRY:
-                found, primary, vcs, source_info = collect_archive(package, lock.get("checksum"), cargo_home)
+                found, primary, vcs, source_info = collect_archive(
+                    package, lock.get("checksum"), cargo_home, grant
+                )
             elif source and source.startswith("git+"):
                 found, primary, vcs, source_info = collect_git(package, source, root)
             elif source is None:
@@ -425,6 +549,9 @@ def inventory(root, output, target, cargo_home, toolchain):
             else:
                 raise ValueError("non-crates.io registry source not admitted")
             primary = apply_overrides(root, package, source_info, vcs, overrides, found, primary)
+            if grant is not None:
+                primary = apply_canonical_grant(root, package, grant, found)
+                source_info["documented_license_choice"] = grant["chosen_license"]
             if not found or not primary:
                 raise ValueError("no complete package primary license text; exact pinned official evidence required")
             spdx = package.get("license")
@@ -443,11 +570,11 @@ def inventory(root, output, target, cargo_home, toolchain):
                 })
                 staged.append((path, data))
             packages.append({
-                "id": pid, "name": name, "version": version, "spdx": spdx,
+                "id": public_package_id(package), "name": name, "version": version, "spdx": spdx,
                 "license_file": package.get("license_file"), "files": files,
             })
             sources.append({
-                "id": pid, "name": name, "version": version,
+                "id": public_package_id(package), "name": name, "version": version,
                 **source_info, "registry_vcs": vcs if source == REGISTRY else None,
                 "metadata_resolved_features": sorted(nodes[pid].get("features", [])),
             })

@@ -1,0 +1,117 @@
+[
+  {
+    "name": "mac",
+    "version": "0.1.1",
+    "source": "registry+https://github.com/rust-lang/crates.io-index",
+    "archive_sha256": "c41e0c4fef86961ac6d6f8a82609f55f31b05e4fce149ac5710e439df7619ba4",
+    "spdx": "MIT/Apache-2.0",
+    "chosen_license": "Apache-2.0",
+    "canonical_path": "canonical/Apache-2.0.txt",
+    "canonical_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "canonical_url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "reason": "Publisher explicitly declares dual MIT/Apache-2.0; official release tag 66afc663b68a65633ea165c742b5a9c6734581c2 matches all 12 packaged files by Git blob SHA; repo does not contain full license files. Canonical Apache-2.0 option selected; preserve exact publisher grant and authors from package Cargo.toml and README.",
+    "grant_files": [
+      {
+        "archive_path": "Cargo.toml",
+        "sha256": "6d465c5e5a4b3e197049e9fb7393b2f996c1c654e6ded700afce046fac2f7969",
+        "output": "Cargo.toml",
+        "kind": "exact-package-grant"
+      },
+      {
+        "archive_path": "README.md",
+        "sha256": "8edb7a912d295acf1e1cfeafdd19a6813a63b301c7bbfda3c67f65509bd8d8cc",
+        "output": "README.md",
+        "kind": "exact-package-grant"
+      }
+    ]
+  },
+  {
+    "name": "pathfinder_geometry",
+    "version": "0.5.1",
+    "source": "registry+https://github.com/rust-lang/crates.io-index",
+    "archive_sha256": "0b7b7e7b4ea703700ce73ebf128e1450eb69c3a8329199ffbfb9b2a0418e5ad3",
+    "spdx": "MIT/Apache-2.0",
+    "chosen_license": "Apache-2.0",
+    "canonical_path": "canonical/Apache-2.0.txt",
+    "canonical_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "canonical_url": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+    "reason": "Publisher expressly grants Apache-2.0 or MIT in package metadata and every Rust source header. Exact registry archive is source evidence; upstream VCS commit a5e98fac00f433fe2ff4b2135383d82491b8bfc5 inaccessible. Canonical Apache-2.0 option selected; preserve exact publisher metadata and all source copyright/license header bytes.",
+    "grant_files": [
+      {
+        "archive_path": "Cargo.toml",
+        "sha256": "141871f41ab4ac7af854e54f1f637fb168ffbc97fdb57c60608f11b8eb95f1d7",
+        "output": "Cargo.toml",
+        "kind": "exact-package-grant"
+      },
+      {
+        "archive_path": "Cargo.toml.orig",
+        "sha256": "fdcc9be8eb9a2f08cd416fffc6e6c3d5c3311a9d06a2b8210e16e38ac91e9f78",
+        "output": "Cargo.toml.orig",
+        "kind": "exact-package-grant"
+      },
+      {
+        "archive_path": "src/angle.rs",
+        "first_lines": 9,
+        "sha256": "b95e9cd7044b43469edadeccf46c4f0b30a92746deedcc0eae54e267d3f1f142",
+        "output": "source-headers/angle.rs.txt",
+        "kind": "exact-source-license-header"
+      },
+      {
+        "archive_path": "src/lib.rs",
+        "first_lines": 9,
+        "sha256": "a830c3e1ca7ae32b804500428e0dd1fbaf34e997174af1ff2296227bd537c0d3",
+        "output": "source-headers/lib.rs.txt",
+        "kind": "exact-source-license-header"
+      },
+      {
+        "archive_path": "src/line_segment.rs",
+        "first_lines": 9,
+        "sha256": "60511d4ce2b174c61ffe79edec0fe18ead020b586c0104a5d2caafa62e805d75",
+        "output": "source-headers/line_segment.rs.txt",
+        "kind": "exact-source-license-header"
+      },
+      {
+        "archive_path": "src/rect.rs",
+        "first_lines": 9,
+        "sha256": "a1149034fccc7d5141af10c261360e12fda0f8c32043e4825105bfc3cdf5a5b3",
+        "output": "source-headers/rect.rs.txt",
+        "kind": "exact-source-license-header"
+      },
+      {
+        "archive_path": "src/transform2d.rs",
+        "first_lines": 9,
+        "sha256": "3df91c57a2efe17ebbbfdb98d84c43e253b4f7a8f6dc96279069a78a9a189391",
+        "output": "source-headers/transform2d.rs.txt",
+        "kind": "exact-source-license-header"
+      },
+      {
+        "archive_path": "src/transform3d.rs",
+        "first_lines": 9,
+        "sha256": "7926ee19e910aa36f41b10b6e8fac49bcc2ef8ca2230756e5df1728ef445f213",
+        "output": "source-headers/transform3d.rs.txt",
+        "kind": "exact-source-license-header"
+      },
+      {
+        "archive_path": "src/unit_vector.rs",
+        "first_lines": 9,
+        "sha256": "5cbe3b292e035ddd2e0cbd43d4965be51091160b691c1e4277190e8f3fbcac57",
+        "output": "source-headers/unit_vector.rs.txt",
+        "kind": "exact-source-license-header"
+      },
+      {
+        "archive_path": "src/util.rs",
+        "first_lines": 9,
+        "sha256": "5570b4fa3949d5d0dc71e6e169d5d32fe372082a71eadac3019d1d5a41905cf5",
+        "output": "source-headers/util.rs.txt",
+        "kind": "exact-source-license-header"
+      },
+      {
+        "archive_path": "src/vector.rs",
+        "first_lines": 9,
+        "sha256": "1cc6584237b6a4d3c6d14adaa13fc384220c770df391e315e096cdb63431217f",
+        "output": "source-headers/vector.rs.txt",
+        "kind": "exact-source-license-header"
+      }
+    ]
+  }
+]
