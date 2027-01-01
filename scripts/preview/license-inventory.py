@@ -27,7 +27,7 @@ SHA1 = re.compile(r"^[a-f0-9]{40}$")
 SAFE_PART = re.compile(r"^[A-Za-z0-9_.+\-]+$")
 NOTICE_NAME = re.compile(
     r"^(?:licen[cs]e|copying|copyright|notice|unlicense|third[-_ ]?party[-_ ]?notices?|"
-    r"third[-_ ]?party[-_ ]?licen[cs]es?|patents)(?:[-_. ].*)?$", re.I
+    r"third[-_ ]?party[-_ ]?licen[cs]es?|patents|authors)(?:[-_. ].*)?$", re.I
 )
 TEXT_SUFFIXES = {"", ".txt", ".md", ".rst", ".markdown", ".html", ".htm", ".text"}
 PRIMARY_QUALIFIER = re.compile(
@@ -69,14 +69,24 @@ def safe_relative(value):
 
 def is_notice(p):
     n = p.name
-    if not NOTICE_NAME.match(n):
-        return False
     suffix = p.suffix.lower()
-    # LICENSE-MIT, LICENSE.APACHE and COPYRIGHT are legitimate extensionless
-    # formats; exclude source-code/binary file extensions explicitly.
-    if suffix in TEXT_SUFFIXES:
+    # Dotted attribution suffixes (LICENSE.chromium, LICENSE.cbh2pgn)
+    # are legitimate, but do not harvest code/config merely because a
+    # module name happens to describe licensing.
+    if suffix in {".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".py", ".js", ".ts",
+                  ".json", ".toml", ".yaml", ".yml", ".lock", ".svg", ".png",
+                  ".jpg", ".jpeg", ".gif", ".webp", ".ttf", ".otf", ".woff",
+                  ".woff2", ".pdf", ".zip", ".gz", ".dll", ".so", ".dylib",
+                  ".a", ".lib", ".exe"}:
+        return False
+    if NOTICE_NAME.match(n):
         return True
-    return bool(PRIMARY_QUALIFIER.fullmatch(suffix.removeprefix(".")))
+    # Package legal-text directories can use attribution-prefixed names,
+    # e.g. licenses/ChessDB-NOTICE.txt. Still require a legal marker.
+    return (suffix in TEXT_SUFFIXES and
+            any(part.casefold() in {"licenses", "licences", "notices", "copyrights"}
+                for part in p.parts[:-1]) and
+            bool(re.search(r"(?:license|licence|notice|copying|copyright|patents|authors)", n, re.I)))
 
 
 def primary_name(p):
