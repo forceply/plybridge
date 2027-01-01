@@ -1,3 +1,7 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 use gpui_kit::component::button::*;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::live_region::LiveRegion;
@@ -491,9 +495,9 @@ impl Workspace {
                                     .and_then(|p| core::destination_format(p).ok())
                                     .unwrap_or(info.driver.format.other());
                                 this.status = if this.destination.is_some() {
-                                    "Source inspected. Review the destination and start conversion."
+                                    "Review the destination."
                                 } else {
-                                    "Source inspected. Choose a new destination."
+                                    "Source ready."
                                 }
                                 .into();
                                 this.table.update(cx, |t, cx| {
@@ -697,7 +701,7 @@ impl Render for Workspace {
                 .bg(cx.theme().muted)
                 .child(Label::new("Convert chess databases").text_2xl().line_height(rems(1.8)).font_semibold())
                 .child(Label::new("Choose a local database to inspect and convert."))
-                .child(source_button.primary().h(px(56. * scale)).w_full())
+                .child(source_button.primary().h(px(64. * scale)).w_full())
                 .child(Label::new("PGN · PlyByte · ChessBase · SCID").font_semibold())
                 .child(Label::new("Files stay on your device. Outputs are verified without replacing existing files."));
             if self.source.is_some() {
@@ -748,15 +752,6 @@ impl Render for Workspace {
             Some(count) => format!("{source_format_name} · {count} records"),
             None => format!("{source_format_name} · total not counted"),
         };
-        let destination_info = format!(
-            "Output: {}",
-            match self.target {
-                core::Format::Pgn => "PGN",
-                core::Format::PlyByte => "PlyByte",
-                core::Format::Scid4 => "SCID4 folder",
-                _ => self.target.extension(),
-            }
-        );
         let can_loss = self.inspection.as_ref().is_some_and(|i| {
             i.driver.format.native_source()
                 || (i.driver.format == core::Format::PlyByte
@@ -998,7 +993,7 @@ impl Render for Workspace {
                 r.source_coverage.metadata_incomplete_records
             )));
         }
-        let mut actions = div().h_flex().flex_wrap().gap_2();
+        let mut actions = div().h_flex().flex_wrap().items_center().gap_2();
         if busy {
             actions = actions.child(
                 Button::new("cancel")
@@ -1018,10 +1013,13 @@ impl Render for Workspace {
                 Button::new("convert")
                     .label("Start conversion")
                     .large()
-                    .h(control_height)
+                    .h(px(52. * scale))
+                    .min_w(px(206. * scale))
                     .track_focus(&self.operation_focus)
                     .primary()
-                    .disabled(self.inspection.is_none() || self.destination.is_none())
+                    // Keep the real action disabled for invalid or already-created destinations.
+                    // Start still independently rechecks path admission against races.
+                    .disabled(self.preflight().is_err())
                     .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
             );
         }
@@ -1294,6 +1292,7 @@ impl Render for Workspace {
                 Button::new(id)
                     .label(label)
                     .h(control_height)
+                    .selected(self.target == format)
                     .toggled(self.target == format)
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1304,8 +1303,7 @@ impl Render for Workspace {
                             this.cbtool = None;
                             // The previous receipt/verification belongs to the old route.
                             this.receipt = None;
-                            this.status =
-                                "Output format selected. Choose a new destination.".into();
+                            this.status = "Output format changed.".into();
                             cx.notify();
                         }
                     })),
@@ -1319,7 +1317,6 @@ impl Render for Workspace {
                     .font_semibold(),
             )
             .child(formats)
-            .child(Label::new(destination_info).font_semibold())
             .child(
                 Button::new("destination")
                     .label("Choose destination…")
@@ -1348,10 +1345,7 @@ impl Render for Workspace {
                             this.destination = Some(path);
                             this.receipt = None;
                             this.status = match this.preflight() {
-                                Ok(_) => {
-                                    "Path preflight passed. Existing files will not be replaced."
-                                        .into()
-                                }
+                                Ok(_) => "Ready to convert.".into(),
                                 Err(e) => format!("Preflight: {e}"),
                             };
                             cx.notify();
@@ -1359,9 +1353,14 @@ impl Render for Workspace {
                     })),
             )
             .child(Label::new(dest_label).font_semibold());
-        if let Some(parent) = self.destination.as_ref().and_then(|p| p.parent()) {
-            destination_card =
-                destination_card.child(Label::new(parent.display().to_string()).min_w_0());
+        if let Some(folder) = self
+            .destination
+            .as_ref()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.file_name())
+        {
+            destination_card = destination_card
+                .child(Label::new(format!("Folder: {}", folder.to_string_lossy())).min_w_0());
         }
         if matches!(
             source_format,
@@ -1394,11 +1393,11 @@ impl Render for Workspace {
                 Button::new("policy")
                     .label(if self.policy == core::Policy::Strict {
                         if self.target == core::Format::Scid4 {
-                            "Allow SCID portable projection"
+                            "Allow SCID format differences"
                         } else if native_source {
-                            "Authorize native projection"
+                            "Allow playable-game export"
                         } else {
-                            "Authorize entity ID loss"
+                            "Allow PGN format differences"
                         }
                     } else {
                         "Restore strict policy"
@@ -1427,7 +1426,14 @@ impl Render for Workspace {
                     })),
             );
             if self.policy == core::Policy::Strict {
-                destination_card = destination_card.child(Label::new("Unsupported fields are rejected unless an available projection is explicitly authorized."));
+                let explanation = if self.target == core::Format::Scid4 {
+                    "SCID may not retain internal database IDs or native-only metadata. Strict mode refuses loss."
+                } else if native_source {
+                    "Inactive slots and unsupported native metadata require explicit consent. Any omissions are counted."
+                } else {
+                    "PGN cannot retain internal database IDs. Strict mode refuses conversion if these are present."
+                };
+                destination_card = destination_card.child(Label::new(explanation));
             }
         }
         let route = if window.viewport_size().width >= px(980. * scale) {

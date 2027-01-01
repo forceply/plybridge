@@ -53,6 +53,20 @@ def focused():
     return [n["name"] for n in nodes() if n["focused"]]
 
 
+def enabled_button(name):
+    return any(n["name"] == name and n["role"] == "push button" and n["enabled"] and n["sensitive"] for n in nodes())
+
+
+def disabled_button(name):
+    return any(n["name"] == name and n["role"] == "push button" and not (n["enabled"] and n["sensitive"]) for n in nodes())
+
+
+def selected_format(name):
+    # AccessKit exposes explicit toggle state via AT-SPI, independent of visual
+    # styling. Require the exact selected destination control, not substrings.
+    return any(n["name"] == name and (n["checked"] or n["pressed"] or n["selected"]) for n in nodes())
+
+
 def key(*keys):
     xdo("key", "--clearmodifiers", *keys)
 
@@ -169,7 +183,7 @@ try:
         wait(lambda: has("Alice Example"), "Real source preview missing")
         wait(lambda: "Open source…" in focused(), "Focus not restored after inspection")
         checks["source_dialog_focus"] = True
-        wait(lambda: has("Choose destination…") and has("Output: PlyByte") and has("Fidelity: Strict"), "Inspected route missing")
+        wait(lambda: has("Choose destination…") and selected_format("PlyByte") and has("Fidelity: Strict"), "Inspected route missing")
         wait(lambda: has("White wins, 1–0") and has("Draw, ½–½") and has("Result missing"), "Accessible score labels missing")
         assert not has("Value(WhiteWin)") and not has("Value(Draw)"), "Internal score representation leaked into preview"
         checks["accessible_preview_results"] = True
@@ -182,11 +196,14 @@ try:
         checks["technical_disclosure"] = True
         press("Choose destination…")
         dialog("Choose destination", native)
-        wait(lambda: has("Path preflight passed"), "Destination preflight missing")
+        wait(lambda: has("Ready to convert."), "Destination preflight missing")
         wait(lambda: "Choose destination…" in focused(), "Destination focus not restored")
         checks["destination_dialog_focus"] = True
+        wait(lambda: enabled_button("Start conversion"), "Admitted destination action not enabled")
         press("Start conversion")
         wait(lambda: has("Completed: 3 records; verification passed; 0 lost fields."), "Keyboard conversion did not complete")
+        wait(lambda: disabled_button("Start conversion"), "Completed destination action remains enabled")
+        checks["destination_action_state"] = True
         checks["keyboard_import"] = verify(source, native)
         press("Export receipt")
         dialog("Export receipt", receipt)
@@ -199,10 +216,15 @@ try:
         # Reopen the real native output and export from the very same desktop session.
         press("Open source…")
         dialog("Open source", native)
-        wait(lambda: has("plybyte-native") and has("Alice Example"), "Native preview missing")
+        wait(lambda: has("PlyByte · 3 records") and has("Alice Example") and selected_format("PGN"), "Friendly native preview missing")
+        wait(lambda: has("Allow PGN format differences") and has("PGN cannot retain internal database IDs."), "Plain explicit PGN fidelity consent missing")
+        press("Show technical details")
+        wait(lambda: has("Source: plybyte-native 0.4.0"), "Exact native driver identity missing from technical disclosure")
+        press("Hide technical details")
+        checks["native_friendly_and_technical_identity"] = True
         press("Choose destination…")
         dialog("Choose destination", exported)
-        wait(lambda: has("Path preflight passed"), "Export preflight missing")
+        wait(lambda: has("Ready to convert."), "Export preflight missing")
         press("Start conversion")
         wait(lambda: has("Completed: 3 records; verification passed; 0 lost fields."), "Reverse GUI conversion failed")
         checks["keyboard_export"] = verify(source, exported)
@@ -217,10 +239,10 @@ try:
         dialog("Open source", si4_source)
         wait(lambda: has("SCID family fixture"), "SCID source preview missing")
         press("SCID folder")
-        wait(lambda: has("Output: SCID4 folder"), "SCID destination format missing")
+        wait(lambda: selected_format("SCID folder"), "SCID destination format missing")
         press("Choose destination…")
         dialog("Choose a new SCID database folder name", si4)
-        wait(lambda: has("Path preflight passed"), "SCID destination preflight missing")
+        wait(lambda: has("Ready to convert."), "SCID destination preflight missing")
         press("Start conversion")
         wait(lambda: has("Completed: 1 records; verification passed; 0 lost fields."), "SCID GUI conversion did not complete")
         assert {p.name for p in si4.iterdir()} == {"database.si4", "database.sg4", "database.sn4"}
@@ -278,14 +300,17 @@ try:
         # Cancellation of actual native conversion; fixture is intentionally large enough to observe progress.
         long_source = directory / "cancel-source.pgn"
         cancelled = directory / "cancelled.pbyte"
-        long_source.write_text('[Event "Cancellation fixture"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 *\n\n' * 40000)
+        # The optimized durable batch completes small inputs much faster. Use a
+        # bounded richer 100k fixture so the actual keyboard has time to cancel
+        # a real in-flight operation, not a synthetic delayed callback.
+        long_source.write_text('[Event "Cancellation fixture"]\n[Result "*"]\n\n1. e4 {Center} (1. d4 d5 2. c4) e5 2. Nf3 Nc6 *\n\n' * 100000)
         long_hash = hashlib.sha256(long_source.read_bytes()).hexdigest()
         press("Open source…")
         dialog("Open source", long_source)
         wait(lambda: has("Cancellation fixture"), "Long source preview missing")
         press("Choose destination…")
         dialog("Choose destination", cancelled)
-        wait(lambda: has("Path preflight passed"), "Cancellation destination preflight missing")
+        wait(lambda: has("Ready to convert."), "Cancellation destination preflight missing")
         press("Start conversion")
         wait(lambda: has("Cancel operation"), "No Cancel button during conversion")
         press("Cancel operation")
@@ -300,7 +325,7 @@ except Exception as exc:
     report["error"] = str(exc)
     if proc and proc.poll() is None:
         try:
-            report["accessible_nodes_at_failure"] = [{"role": n["role"], "name": n["name"], "text": n["text"]} for n in nodes()]
+            report["accessible_nodes_at_failure"] = [{"role": n["role"], "name": n["name"], "text": n["text"], "enabled": n["enabled"], "sensitive": n["sensitive"], "checked": n["checked"], "pressed": n["pressed"], "selected": n["selected"]} for n in nodes()]
         except Exception:
             pass
     if proc and proc.poll() is None:

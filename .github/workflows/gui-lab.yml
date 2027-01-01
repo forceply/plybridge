@@ -54,16 +54,13 @@ jobs:
           if [ "$LAB_PROFILE" = release ]; then flags+=(--release); fi
           echo "$LAB_PROFILE" > results/profile.txt
           cargo +1.100.1 build --manifest-path labs/${{ matrix.candidate }}/Cargo.toml --locked "${flags[@]}"
-      - name: Collect executable
+      - name: Record local candidate executable checksum
         shell: bash
         run: |
           candidate=${{ matrix.candidate }}
           binary=plybridge-$candidate-probe
           if [ "${{ runner.os }}" = Windows ]; then binary=$binary.exe; fi
-          mkdir -p results/bin
-          cp "labs/$candidate/target/$LAB_PROFILE/$binary" results/bin/
-          tar -czf results/probe.tar.gz -C results/bin .
-          rm -r results/bin
+          python -c 'import hashlib, pathlib, sys; p=pathlib.Path(sys.argv[1]); print(hashlib.file_digest(p.open("rb"),"sha256").hexdigest(), p.name)' "labs/$candidate/target/$LAB_PROFILE/$binary" > results/executable-sha256.txt
       - name: Virtual X11 launch (diagnostic only)
         if: runner.os == 'Linux'
         env:
@@ -78,7 +75,7 @@ jobs:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '0'
         run: xvfb-run -a -s '-screen 0 1280x1024x24' dbus-run-session -- /usr/bin/python3 scripts/linux/atspi-smoke.py labs/${{ matrix.candidate }}/target/$LAB_PROFILE/plybridge-${{ matrix.candidate }}-probe results/atspi.json --activate-private-bus --extended
-      - name: Upload executable and evidence
+      - name: Upload diagnostic evidence only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

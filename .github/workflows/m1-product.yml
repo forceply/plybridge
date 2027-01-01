@@ -79,25 +79,6 @@ jobs:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '0'
         run: xvfb-run -a -s '-screen 0 1440x1000x24' dbus-run-session -- /usr/bin/python3 scripts/m1/desktop-smoke.py target/debug/plybridge-desktop target/debug/plybridge results/m1
-      - name: Package Mac test executables
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          mkdir -p results/m1-mac-test
-          cp target/debug/plybridge target/debug/plybridge-desktop drivers/brett/target/release/brett-format-driver crates/conversion/tests/fixtures/annotated.pgn results/m1-mac-test/
-          cp results/m1/{commit.txt,compiler.txt,lock-git-blob.txt} results/m1-mac-test/
-          cp -r results/m1/brett-notices results/m1-mac-test/
-          cd results/m1-mac-test
-          shasum -a 256 plybridge plybridge-desktop brett-format-driver annotated.pgn > SHA256SUMS
-          find brett-notices -type f -exec shasum -a 256 {} + >> SHA256SUMS
-          tar -czf ../m1-mac-test.tar.gz .
-      - name: Upload Mac test executable archive (not a release)
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: m1-mac-test-executables
-          path: results/m1-mac-test.tar.gz
-          retention-days: 7
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
