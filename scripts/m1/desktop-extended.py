@@ -452,6 +452,68 @@ try:
         assert hashlib.sha256(long_source.read_bytes()).hexdigest() == long_hash
         checks["gui_cancel"] = True
         screenshot("desktop-cancelled.png")
+        # Dedicated native same-corpus benchmark: real dialog, disabled
+        # invalid configurations, two strict formats, and 200% keyboard.
+        press("Compare formats")
+        wait(lambda: has("Compare database formats"), "Dedicated format comparison workspace missing")
+        assert selected_format("Compare formats")
+        assert disabled_button("Start format benchmark"), "Benchmark enabled without source"
+        assert not has("Choose destination…"), "Conversion controls leaked into comparison workspace"
+        screenshot("desktop-format-suite-welcome.png")
+        suite_source = directory / "format-suite.pgn"
+        suite_scratch = directory / "format-suite-scratch"
+        suite_scratch.mkdir()
+        suite_source.write_text(
+            '[Event "Format suite"]\n[Site "Test"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n\n'
+            '[Event "Format suite"]\n[Site "Test"]\n[Date "2026.01.01"]\n[Round "2"]\n[White "Bob"]\n[Black "Alice"]\n[Result "1/2-1/2"]\n\n1. d4 d5 2. c4 e6 1/2-1/2\n',
+            encoding="utf-8")
+        suite_hash = hashlib.sha256(suite_source.read_bytes()).hexdigest()
+        press("Open benchmark PGN…")
+        dialog("Open benchmark PGN", suite_source)
+        wait(lambda: has("format-suite.pgn"), "Benchmark PGN not selected")
+        wait(lambda: "Open benchmark PGN…" in focused(), "Benchmark source focus not restored")
+        press("Compare SCID4")
+        wait(lambda: not selected_format("Compare SCID4"), "SCID4 comparison remained selected")
+        press("Compare PlyByte")
+        wait(lambda: disabled_button("Start format benchmark"), "Benchmark allowed baseline only")
+        press("Compare PlyByte")
+        wait(lambda: enabled_button("Start format benchmark"), "Two-format comparison unavailable")
+        press("Up to 1M")
+        wait(lambda: disabled_button("Start format benchmark"), "Million-game comparison allowed without chosen scratch")
+        press("Up to 100K")
+        press("Choose scratch folder…")
+        dialog("Choose scratch folder", suite_scratch)
+        wait(lambda: has(str(suite_scratch)), "Explicit scratch folder missing")
+        press("Resource options")
+        wait(lambda: has("1 run"), "Resource options missing")
+        press("1 run")
+        wait(lambda: has("2 GiB scratch limit · 1 run"), "Run selection not applied")
+        press("Hide resource options")
+        for percent in (125, 150, 175, 200):
+            press("Larger text")
+            wait(lambda: has(f"Text size {percent}%"), f"Benchmark text scale {percent}% missing")
+        focus_geometry_minheight = 84
+        navigate("Open benchmark PGN…")
+        screenshot("desktop-format-suite-200.png")
+        navigate("Start format benchmark")
+        screenshot("desktop-format-suite-start-focus.png")
+        key("Return")
+        wait(lambda: has("Format comparison complete"), "Native format comparison did not finish", 90)
+        wait(lambda: has("Same corpus: 2 games") and has("PGN — Verified") and has("PlyByte — Verified"), "Same-corpus verified comparison evidence missing")
+        assert has("Source unchanged.")
+        assert has("Storage:") and has("Full read — Verified") and has("Queries — independently timed; not ranked")
+        assert hashlib.sha256(suite_source.read_bytes()).hexdigest() == suite_hash
+        assert not list(suite_scratch.iterdir()), "Native format suite left temporary files"
+        navigate("Show comparison evidence")
+        screenshot("desktop-format-suite-results.png")
+        checks["format_suite_verified"] = True
+        focus_geometry_minheight = None
+        for percent in (175, 150, 125, 100):
+            press("Smaller text")
+            wait(lambda: has(f"Text size {percent}%"), "Failed to restore default scale")
+        press("Convert")
+        wait(lambda: has("Start conversion") and has("Cancellation fixture"), "Conversion workspace was not preserved")
+        checks["format_suite_mode_preserved"] = True
         report["status"] = "passed"
 except Exception as exc:
     report["error"] = str(exc)

@@ -1,0 +1,7 @@
+- [x] Preserve Convert and add accessible top-level comparison route.
+- [x] Add bounded source, format, scale, scratch and repeat controls.
+- [x] Connect shared native format-suite worker and report status/cancel.
+- [x] Render storage/preparation/read and per-query verified/limited/invalid/unavailable evidence.
+- [x] Add actual hosted interaction and screenshot checks.
+- [ ] Exact desktop Clippy, strict specification and native/browser-independent qualification.
+- [ ] Real hosted screenshot and owner review, without automatic publication.
