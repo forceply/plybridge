@@ -794,6 +794,8 @@ impl Workspace {
                 status_name(lane.status)
             ))
             .font_semibold()
+            .min_w_0()
+            .whitespace_normal()
             .id(("suite-summary-format", index));
             let format = (match lane.status {
                 core::BenchmarkStatus::Valid => Tag::success(),
@@ -804,6 +806,8 @@ impl Workspace {
             .outline()
             .text_base()
             .self_start()
+            .max_w(relative(1.))
+            .min_w_0()
             .child(format);
             let storage = Label::new(if wide_summary {
                 bytes(lane.storage_bytes)
@@ -835,9 +839,20 @@ impl Workspace {
                 && rate.is_finite()
                 && rate >= 0.
             {
-                read.push_str(&format!(" · {} games/s", grouped(rate.round() as u64)));
+                // The actual 1160px table showed adjoining labels bleeding
+                // into each other. Use separate lines in table cells, never
+                // constrain the user's readable font to force a single line.
+                read.push_str(&format!(
+                    "{}{} games/s",
+                    if wide_summary { "\n" } else { " · " },
+                    grouped(rate.round() as u64)
+                ));
             }
-            let read = Label::new(read).id(("suite-summary-read", index));
+            let read = Label::new(read)
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .id(("suite-summary-read", index));
             let relative = if comparable(lane)
                 && let (Some(best), Some(time)) = (best_read, lane.read_median_seconds)
                 && time.is_finite()
@@ -846,17 +861,24 @@ impl Workspace {
                 if (time - best).abs() <= f64::EPSILON {
                     "Fastest measured read".into()
                 } else {
-                    format!("{:.2}× fastest measured read time", time / best)
+                    format!(
+                        "{:.2}×{}fastest measured read time",
+                        time / best,
+                        if wide_summary { "\n" } else { " " }
+                    )
                 }
             } else {
                 "Not ranked".into()
             };
             let ranking = Label::new(relative)
                 .font_semibold()
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
                 .id(("suite-summary-relative", index));
             // Keep actual format outcomes together, with an ordinary accessible
             // data table on wide screens and larger labeled rows at narrow/200%.
-            let mut identity = div().v_flex().gap_1().child(format);
+            let mut identity = div().v_flex().gap_1().w_full().min_w_0().child(format);
             if lane.format == core::Format::PlyByte {
                 identity = identity.child(
                     Label::new("Compact storage profile").id(("suite-summary-profile", index)),
@@ -1083,6 +1105,9 @@ impl Workspace {
                         row = row.child(
                             TableCell::new().child(
                                 Label::new(query_metric(observation))
+                                    .w_full()
+                                    .min_w_0()
+                                    .whitespace_normal()
                                     .id(("suite-query-overview-cell", qindex * 100 + index)),
                             ),
                         );
