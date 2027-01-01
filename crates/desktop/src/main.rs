@@ -1070,9 +1070,19 @@ impl Render for Workspace {
             technical = technical
                 .child(Label::new(format!("Output: {message}")).id(("destination-detail", index)));
         }
-        let newer_benchmark =
-            self.benchmark_report.is_some() || self.query_benchmark_report.is_some();
+        let benchmark_failure = self.status.starts_with("Benchmark failed:")
+            || self.status.starts_with("Query benchmark failed:");
+        let newer_benchmark = self.benchmark_report.is_some()
+            || self.query_benchmark_report.is_some()
+            || benchmark_failure;
         let mut details = div().v_flex().gap_2();
+        if benchmark_failure {
+            details = details.child(
+                Label::new(self.status.clone())
+                    .id("benchmark-failure-outcome")
+                    .font_semibold(),
+            );
+        }
         if let Some(r) = &self.receipt {
             if let Some(e) = &r.external_execution {
                 technical = technical.child(Label::new(format!(
@@ -1303,12 +1313,30 @@ impl Render for Workspace {
                 let count = c
                     .observed_count
                     .map_or_else(|| "—".into(), |n| n.to_string());
-                let count_time = c
-                    .median_count_or_statistics_seconds
-                    .map_or_else(|| "—".into(), |s| format!("{:.1} ms", s * 1000.));
-                let page_time = c
-                    .median_first_page_seconds
-                    .map_or_else(|| "—".into(), |s| format!("{:.1} ms", s * 1000.));
+                let measured_time = |duration: Option<f64>| {
+                    duration
+                        .filter(|s| {
+                            c.full_membership_verified
+                                && matches!(
+                                    c.status,
+                                    core::BenchmarkStatus::Valid | core::BenchmarkStatus::Scoped
+                                )
+                                && s.is_finite()
+                                && *s >= 0.
+                        })
+                        .map_or_else(
+                            || "—".into(),
+                            |s| {
+                                if s < 0.01 {
+                                    format!("{:.3} ms", s * 1000.)
+                                } else {
+                                    format!("{:.1} ms", s * 1000.)
+                                }
+                            },
+                        )
+                };
+                let count_time = measured_time(c.median_count_or_statistics_seconds);
+                let page_time = measured_time(c.median_first_page_seconds);
                 row = row.child(
                     div()
                         .h_flex()
@@ -1734,7 +1762,9 @@ impl Render for Workspace {
                     Button::new(id)
                         .label(label)
                         .h(control_height)
-                        .when(self.target == format, |b| b.primary().icon(IconName::Check))
+                        .when(self.target == format, |b| {
+                            b.primary().outline().icon(IconName::Check)
+                        })
                         .selected(self.target == format)
                         .toggled(self.target == format)
                         .disabled(busy)
@@ -2045,7 +2075,8 @@ impl Render for Workspace {
             && (self.receipt.is_some()
                 || self.brett_receipt.is_some()
                 || self.benchmark_report.is_some()
-                || self.query_benchmark_report.is_some());
+                || self.query_benchmark_report.is_some()
+                || benchmark_failure);
         let shown = info.preview.len();
         let preview_title = if info.preview_complete {
             format!("Game preview · {shown} records")
