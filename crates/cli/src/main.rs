@@ -278,19 +278,26 @@ fn print_format_suite(report: &core::FormatSuiteReport) {
         report.canonicalization_seconds,
         suite_bytes(Some(report.scratch_budget_bytes))
     );
+    println!("Owned scratch cleaned: {}", report.scratch_cleaned);
+    if let Some(warning) = &report.scratch_cleanup_warning {
+        eprintln!("Scratch cleanup warning: {warning}");
+    }
     let comparable: Vec<_> = report
         .lanes
         .iter()
         .filter(|lane| {
-            lane.read_status == core::BenchmarkStatus::Valid
+            lane.status == core::BenchmarkStatus::Valid
+                && lane.read_status == core::BenchmarkStatus::Valid
                 && lane.logical_sha256.as_deref() == Some(report.canonical_sha256.as_str())
         })
         .filter_map(|lane| lane.read_median_seconds)
         .filter(|s| s.is_finite() && *s > 0.)
         .collect();
-    let best = (comparable.len() >= 2)
-        .then(|| comparable.into_iter().reduce(f64::min))
-        .flatten();
+    let best = if report.source_unchanged && report.scratch_cleaned && comparable.len() >= 2 {
+        comparable.into_iter().reduce(f64::min)
+    } else {
+        None
+    };
     for lane in &report.lanes {
         println!(
             "\n{} ({}) — {:?}",
@@ -319,20 +326,20 @@ fn print_format_suite(report: &core::FormatSuiteReport) {
             lane.read_status,
             suite_seconds(lane.read_median_seconds)
         );
-        if let (Some(best), Some(seconds)) = (best, lane.read_median_seconds) {
-            if lane.read_status == core::BenchmarkStatus::Valid
-                && lane.logical_sha256.as_deref() == Some(report.canonical_sha256.as_str())
-                && seconds.is_finite()
-                && seconds > 0.
-            {
-                if (seconds - best).abs() <= f64::EPSILON {
-                    println!("    Lowest measured median among admitted equal-work read lanes");
-                } else {
-                    println!(
-                        "    {:.2}× the lowest verified full-read elapsed time",
-                        seconds / best
-                    );
-                }
+        if let (Some(best), Some(seconds)) = (best, lane.read_median_seconds)
+            && lane.status == core::BenchmarkStatus::Valid
+            && lane.read_status == core::BenchmarkStatus::Valid
+            && lane.logical_sha256.as_deref() == Some(report.canonical_sha256.as_str())
+            && seconds.is_finite()
+            && seconds > 0.
+        {
+            if (seconds - best).abs() <= f64::EPSILON {
+                println!("    Lowest measured median among admitted equal-work read lanes");
+            } else {
+                println!(
+                    "    {:.2}× the lowest verified full-read elapsed time",
+                    seconds / best
+                );
             }
         }
         if let Some(reason) = &lane.read_reason {
@@ -555,7 +562,8 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                 .lanes
                 .iter()
                 .filter(|lane| {
-                    lane.read_status == core::BenchmarkStatus::Valid
+                    lane.status == core::BenchmarkStatus::Valid
+                        && lane.read_status == core::BenchmarkStatus::Valid
                         && lane.logical_sha256.as_deref() == Some(report.canonical_sha256.as_str())
                         && lane.read_median_seconds.is_some()
                 })
@@ -568,7 +576,14 @@ fn run(args: Args, cancel: &Cancel) -> core::Result<i32> {
                         .iter()
                         .any(|case| case.status == core::BenchmarkStatus::Invalid)
             });
-            Ok(if invalid || comparable < 2 { 2 } else { 0 })
+            Ok(
+                if invalid || comparable < 2 || !report.source_unchanged || !report.scratch_cleaned
+                {
+                    2
+                } else {
+                    0
+                },
+            )
         }
         Command::BenchmarkWrite {
             source,
