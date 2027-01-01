@@ -1,17 +1,37 @@
 name: M1 native product
 on:
   push:
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/m1/cli-smoke.py', 'scripts/m1/desktop-smoke.py', '.github/workflows/m1-product.yml']
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/m1/cli-smoke.py', 'scripts/m1/desktop-smoke.py', 'drivers/brett/**', 'scripts/m1/brett-notices.py', '.github/workflows/m1-product.yml']
   pull_request:
-    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/m1/cli-smoke.py', 'scripts/m1/desktop-smoke.py', '.github/workflows/m1-product.yml']
+    paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/m1/cli-smoke.py', 'scripts/m1/desktop-smoke.py', 'drivers/brett/**', 'scripts/m1/brett-notices.py', '.github/workflows/m1-product.yml']
   workflow_dispatch:
+    inputs:
+      preview_candidate_sha:
+        description: 'Optional exact reviewed commit; run only nonpublishing native review preview'
+        required: false
+        default: ''
+        type: string
+      preview_platforms:
+        description: 'Native review platforms; Windows-only for a targeted review retry'
+        required: false
+        default: all
+        type: choice
+        options: [all, windows]
 permissions:
   contents: read
 concurrency:
-  group: m1-product-${{ github.ref }}-${{ github.sha }}
+  group: m1-product-${{ github.ref }}-${{ github.sha }}-${{ github.event_name == 'workflow_dispatch' && (inputs.preview_candidate_sha != '' || inputs.preview_platforms != 'all') && 'preview' || 'ordinary' }}
   cancel-in-progress: true
 jobs:
+  invalid_preview_request:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_candidate_sha == '' && inputs.preview_platforms != 'all' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          echo 'A targeted preview requires an exact candidate SHA.' >&2
+          exit 1
   product:
+    if: ${{ github.event_name != 'workflow_dispatch' || (inputs.preview_candidate_sha == '' && inputs.preview_platforms == 'all') }}
     strategy:
       fail-fast: false
       matrix:
@@ -49,13 +69,35 @@ jobs:
           cargo +1.100.1 tree --locked -p plybridge-conversion > results/m1/native-dependencies.txt
       - run: cargo +1.100.1 fmt --all --check
       - run: cargo +1.100.1 clippy --locked -p plybridge-conversion -p plybridge-cli --all-targets -- -D warnings
-      - run: cargo +1.100.1 test --locked -p plybridge-conversion -p plybridge-cli
+      - name: Build isolated MIT Brett reference driver
+        run: cargo +1.100.1 build --locked --release --manifest-path drivers/brett/Cargo.toml
+      - name: Verify standalone driver license inventory
+        run: python scripts/m1/brett-notices.py drivers/brett results/m1/brett-notices
+      - name: Actual native and isolated Brett qualification
+        shell: bash
+        run: |
+          helper="$PWD/drivers/brett/target/release/brett-format-driver"
+          if [ "${{ runner.os }}" = Windows ]; then helper="$(cygpath -m "$helper.exe")"; fi
+          export PLYBRIDGE_TEST_BRETT="$helper"
+          cargo +1.100.1 test --locked -p plybridge-conversion -p plybridge-cli
+      - name: Repeat actual Windows fresh-family writer qualification
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          export PLYBRIDGE_TEST_BRETT="$(cygpath -m "$PWD/drivers/brett/target/release/brett-format-driver.exe")"
+          for attempt in $(seq 1 10); do
+            echo "Independent fresh-family attempt $attempt"
+            cargo +1.100.1 test --locked -p plybridge-conversion --test brett_write actual_isolated_brett_output_all_three_and_rich_refusal -- --exact
+          done
       - run: cargo +1.100.1 build --locked -p plybridge-cli
       - name: Real CLI round trip
         shell: bash
         run: |
           binary=target/debug/plybridge
           if [ "${{ runner.os }}" = Windows ]; then binary="$binary.exe"; fi
+          helper="$PWD/drivers/brett/target/release/brett-format-driver"
+          if [ "${{ runner.os }}" = Windows ]; then helper="$(cygpath -m "$helper.exe")"; fi
+          export PLYBRIDGE_TEST_BRETT="$helper"
           python scripts/m1/cli-smoke.py "$binary" results/m1
       - run: cargo +1.100.1 clippy --locked -p plybridge-desktop --all-targets -- -D warnings
       - run: cargo +1.100.1 build --locked -p plybridge-desktop
@@ -66,23 +108,6 @@ jobs:
           GDK_BACKEND: x11
           NO_AT_BRIDGE: '0'
         run: xvfb-run -a -s '-screen 0 1440x1000x24' dbus-run-session -- /usr/bin/python3 scripts/m1/desktop-smoke.py target/debug/plybridge-desktop target/debug/plybridge results/m1
-      - name: Package Mac test executables
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          mkdir -p results/m1-mac-test
-          cp target/debug/plybridge target/debug/plybridge-desktop crates/conversion/tests/fixtures/annotated.pgn results/m1-mac-test/
-          cp results/m1/{commit.txt,compiler.txt,lock-git-blob.txt} results/m1-mac-test/
-          cd results/m1-mac-test
-          shasum -a 256 plybridge plybridge-desktop annotated.pgn > SHA256SUMS
-          tar -czf ../m1-mac-test.tar.gz .
-      - name: Upload Mac test executable archive (not a release)
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: m1-mac-test-executables
-          path: results/m1-mac-test.tar.gz
-          retention-days: 7
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -90,3 +115,12 @@ jobs:
           name: m1-${{ matrix.os }}
           path: results/m1/
           retention-days: 30
+
+  preview:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_candidate_sha != '' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-preview-package.yml
+    with:
+      candidate_sha: ${{ inputs.preview_candidate_sha }}
+      preview_platforms: ${{ inputs.preview_platforms }}

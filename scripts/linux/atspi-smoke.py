@@ -56,6 +56,11 @@ def tree(app):
             out.append({"name": name, "text": text, "role": role,
                         "focusable": state.contains(Atspi.StateType.FOCUSABLE),
                         "focused": state.contains(Atspi.StateType.FOCUSED),
+                        "enabled": state.contains(Atspi.StateType.ENABLED),
+                        "sensitive": state.contains(Atspi.StateType.SENSITIVE),
+                        "checked": state.contains(Atspi.StateType.CHECKED),
+                        "pressed": state.contains(Atspi.StateType.PRESSED),
+                        "selected": state.contains(Atspi.StateType.SELECTED),
                         "showing": state.contains(Atspi.StateType.SHOWING)})
             nodes.append(node)
             remaining = max(0, LIMIT - len(out) - len(queue))

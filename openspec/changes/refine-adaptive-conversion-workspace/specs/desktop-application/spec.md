@@ -1,0 +1,25 @@
+## ADDED Requirements
+
+### Requirement: Adaptive source-first workspace
+The desktop SHALL present a focused source selection state before inspection and show a concise, adaptive route workspace after inspection with a named source action, available output formats, readable file identity/location, fidelity policy, operation controls and real preview content.
+
+#### Scenario: No source selected
+- **WHEN** no source has been inspected
+- **THEN** the primary source chooser and supported format families are available without inactive destination/conversion controls or an empty preview table
+- **AND** an inspection failure or ongoing inspection retains meaningful recovery or cancellation status
+
+#### Scenario: Source inspected and text enlarged
+- **WHEN** a source is inspected and the window is narrowed or text is enlarged up to 200%
+- **THEN** cards and controls adapt to the available width and remain reachable by keyboard, with selected format explicitly identified and preview limited to observed records
+
+### Requirement: Progressive disclosure without hiding outcomes
+The desktop SHALL expose current status, validation, benchmark lane admission, publication outcome, source/runtime warnings, errors and loss/coverage summary in the active workspace independent of optional technical detail disclosure.
+
+#### Scenario: Technical details collapsed
+- **WHEN** the technical panel is collapsed
+- **THEN** material warnings, errors and result qualification remain visible and technical driver/version, static plan notes, full path and loss examples remain available from a named expandable control
+- **AND** changing a route cannot present a prior route's verification as the current result
+
+#### Scenario: Real interaction qualification
+- **WHEN** the workspace is qualified
+- **THEN** real desktop interaction tests demonstrate source selection, actual conversion and receipt verification, cancellation, technical disclosure, keyboard reachability at 200% and narrow widths, with screenshots for visual assessment

@@ -21,7 +21,7 @@ fn convert(a: &Path, b: &Path, cancel: &Cancel) -> Receipt {
 fn real_native_roundtrip_and_golden_expectations() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("games.pgn");
-    let database = dir.path().join("games.plybyte");
+    let database = dir.path().join("games.pbyte");
     let export = dir.path().join("export.pgn");
     fixture(&source);
     let before = fs::read(&source).unwrap();
@@ -42,7 +42,7 @@ fn real_native_roundtrip_and_golden_expectations() {
             g.header.tags.get("CustomTag").map(String::as_str),
             Some("retained")
         );
-        assert_eq!(g.header.white_elo, Some(2100));
+        assert_eq!(g.header.white_elo, plybyte::Fact::Value(2100));
         assert_eq!(g.line.initial_comments, ["opening note"]);
         let n = &g.line.moves[0];
         assert_eq!(n.annotation.before, ["before e4"]);
@@ -86,7 +86,7 @@ fn real_native_roundtrip_and_golden_expectations() {
 fn malformed_unsupported_cancellation_and_conflict() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("bad.pgn");
-    let dest = dir.path().join("out.plybyte");
+    let dest = dir.path().join("out.pbyte");
     let c = Cancel::default();
     for bad in [
         "99... e4 *",
@@ -119,7 +119,7 @@ fn malformed_unsupported_cancellation_and_conflict() {
 fn empty_and_mismatch() {
     let dir = tempfile::tempdir().unwrap();
     let a = dir.path().join("a.pgn");
-    let b = dir.path().join("b.plybyte");
+    let b = dir.path().join("b.pbyte");
     let c = Cancel::default();
     fs::write(&a, "").unwrap();
     let r = convert(&a, &b, &c);
@@ -136,7 +136,7 @@ fn empty_and_mismatch() {
 fn finalization_race_does_not_replace() {
     let dir = tempfile::tempdir().unwrap();
     let a = dir.path().join("a.pgn");
-    let b = dir.path().join("b.plybyte");
+    let b = dir.path().join("b.pbyte");
     fixture(&a);
     let p = plan(&a, Format::Pgn, &b, Format::PlyByte, Policy::Strict).unwrap();
     let r = execute(p, &Cancel::default(), |p| {
@@ -152,7 +152,7 @@ fn finalization_race_does_not_replace() {
 fn chess960_null_move_and_underpromotion_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("variants.pgn");
-    let database = dir.path().join("variants.plybyte");
+    let database = dir.path().join("variants.pbyte");
     let output = dir.path().join("export.pgn");
     // Independently authored legal examples; expected facts are explicit.
     fs::write(
@@ -203,12 +203,12 @@ fn chess960_null_move_and_underpromotion_roundtrip() {
 #[test]
 fn explicit_entity_id_loss_is_bounded_and_verified() {
     let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("source.plybyte");
+    let source = dir.path().join("source.pbyte");
     let dest = dir.path().join("dest.pgn");
     let c = Cancel::default();
     let db = plybyte::NativeDatabase::create(
         &source,
-        plybyte::IndexOptions::COMPACT,
+        plybyte::ProfileOptions::COMPACT,
         Default::default(),
     )
     .unwrap();
@@ -289,12 +289,12 @@ fn explicit_entity_id_loss_is_bounded_and_verified() {
 #[test]
 fn native_only_facts_remain_unsupported_even_with_loss_consent() {
     let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("source.plybyte");
+    let source = dir.path().join("source.pbyte");
     let dest = dir.path().join("dest.pgn");
     let c = Cancel::default();
     let db = plybyte::NativeDatabase::create(
         &source,
-        plybyte::IndexOptions::COMPACT,
+        plybyte::ProfileOptions::COMPACT,
         Default::default(),
     )
     .unwrap();
@@ -330,7 +330,7 @@ fn native_only_facts_remain_unsupported_even_with_loss_consent() {
 fn content_detection_alias_conflicts_and_bounded_preview() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("no-extension");
-    let dest = dir.path().join("out.plybyte");
+    let dest = dir.path().join("out.pbyte");
     fs::write(&source, "1. e4 *\n".repeat(500)).unwrap();
     let c = Cancel::default();
     assert_eq!(detect(&source).unwrap(), Format::Pgn);
@@ -365,10 +365,13 @@ fn content_detection_alias_conflicts_and_bounded_preview() {
     let native = dir.path().join("renamed.pgn");
     fs::rename(&dest, &native).unwrap();
     assert_eq!(detect(&native).unwrap(), Format::PlyByte);
+    // The released 0.4 native driver requires its authoritative .pbyte extension.
+    // Detect the content, but refuse differently named files rather than creating
+    // aliases/sidecars or silently treating the source as PGN.
+    assert!(inspect(&native, Format::PlyByte, 1, &c).is_err());
+    fs::rename(&native, &dest).unwrap();
     assert_eq!(
-        inspect(&native, Format::PlyByte, 1, &c)
-            .unwrap()
-            .record_count,
+        inspect(&dest, Format::PlyByte, 1, &c).unwrap().record_count,
         Some(500)
     );
 }
@@ -377,33 +380,54 @@ fn content_detection_alias_conflicts_and_bounded_preview() {
 fn partial_staging_failure_and_cancel_after_first_batch() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.pgn");
-    let dest = dir.path().join("dest.plybyte");
+    let dest = dir.path().join("dest.pbyte");
     let c = Cancel::default();
-    fs::write(&source, format!("{}1. e4", "1. e4 *\n".repeat(5))).unwrap();
+    fs::write(&source, format!("{}1. e4", "1. e4 *\n".repeat(129))).unwrap();
     let r = convert(&source, &dest, &c);
     assert_eq!(r.outcome, Outcome::Failed);
-    assert_eq!(r.written_records, 4);
+    assert_eq!(r.written_records, 128);
     assert!(!dest.exists());
     assert!(r.staging_residue.is_none());
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-    fs::write(&source, "1. e4 *\n".repeat(20)).unwrap();
+    fs::write(&source, "1. e4 *\n".repeat(300)).unwrap();
     let p = plan(&source, Format::Pgn, &dest, Format::PlyByte, Policy::Strict).unwrap();
     let r = execute(p, &c, |p| {
-        if matches!(p.phase, Phase::Writing) && p.records >= 4 {
+        if matches!(p.phase, Phase::Writing) && p.records >= 128 {
             c.cancel();
         }
     });
     assert_eq!(r.outcome, Outcome::Cancelled);
-    assert_eq!(r.written_records, 4);
+    assert_eq!(r.written_records, 128);
     assert!(!dest.exists());
     assert!(r.staging_residue.is_none());
+}
+
+#[test]
+fn large_payload_batches_remain_bounded_and_cancel_without_publish() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.pgn");
+    let dest = dir.path().join("dest.pbyte");
+    let record = format!("1. e4 {{{}}} *\n", "x".repeat(65536));
+    fs::write(&source, record.repeat(100)).unwrap();
+    let c = Cancel::default();
+    let p = plan(&source, Format::Pgn, &dest, Format::PlyByte, Policy::Strict).unwrap();
+    let r = execute(p, &c, |p| {
+        if matches!(p.phase, Phase::Writing) && p.records > 0 {
+            c.cancel();
+        }
+    });
+    assert_eq!(r.outcome, Outcome::Cancelled, "{r:?}");
+    assert!(r.written_records > 0 && r.written_records < 100, "{r:?}");
+    assert!(!dest.exists());
+    assert!(r.staging_residue.is_none());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
 #[test]
 fn receipt_export_is_non_replacing() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.pgn");
-    let dest = dir.path().join("dest.plybyte");
+    let dest = dir.path().join("dest.pbyte");
     let receipt = dir.path().join("receipt.json");
     fixture(&source);
     let r = convert(&source, &dest, &Cancel::default());
@@ -420,7 +444,7 @@ fn receipt_export_is_non_replacing() {
 fn incorrect_explicit_move_indicators_never_publish() {
     let dir = tempfile::tempdir().unwrap();
     let a = dir.path().join("bad.pgn");
-    let b = dir.path().join("output.plybyte");
+    let b = dir.path().join("output.pbyte");
     let c = Cancel::default();
     for bad in ["99... e4 *", "1. e4 (2. d4) e5 *", "1. e4 -- 3. Nf3 *"] {
         fs::write(&a, bad).unwrap();

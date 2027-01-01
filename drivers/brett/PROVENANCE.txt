@@ -1,0 +1,43 @@
+Brett v0.3.5 upstream bc6a4104f502c12a2df49feed5965fdc26e35bb1; source https://github.com/apsuaserkan/Brett-chess
+All codec and dependency-module copies below retain MIT upstream copyright Markus Hinterreiter and full notices; no GUI/assets, network, or app settings. Tests inside verbatim modules are not compiled in reference executable.
+Exact copied files SHA256 (verified against directly retrieved upstream):
+50ecc41245d1b27f2b08392acf0cc71a123c3b48d7f41ac106a6dcdb3730e8dd  src/cbh/annotations.rs
+5a3de0b3291faa8276f6df07b89dc47a3e8ff99855117a7cf91e39e161825300  src/cbh/fast_index.rs
+6dcd64b3537457136e075ccbd1d412fe602479ccf80e5e06f763e99cb7d0565f  src/cbh/mod.rs
+407e098f895eb1076795460cb764f7b9d374706d593c9fa35e166064e15fdb8f  src/cbh/moves.rs
+43caf8ec0678c1c0b34b086f6bfcf25043f032c78efcca730c6987c487585968  src/cbh/tables.rs
+4a9f60fe1c046a06373721c982e3183004280433ddd2cd9f228e2ade68aa794b  src/cbh/tests.rs
+de23dec8e7f63fac5dcfacd27f62f645218fe618c1fb1aa2fe56038d26ca23fe  src/cbh/writer.rs
+200a041683fed5d8381602fdd4f506f41028d96602a79d6a54b814789699fc80  src/chess/board.rs
+db98662b3c0e16de0fbc9ff5b2cb8e6bfded290c896d31a917732b1717056807  src/chess/chess.rs
+ffeccdf0d0ac4e5368ae3b052eb1a65568f7828c270c481b119bbc6735ea7540  src/chess/fen.rs
+d648facace9558d1fbe6d3a409e5369c3d12d91aa463e0a9d56cff2dcf2ed26c  src/chess/mod.rs
+d263b77ae558da688a9b9033265ee3fd566d858929965e0cbacc65236a51f728  src/chess/move.rs
+2b8902236b96c77841984c09f3a93b4a2f61970d946b205605e0538f1a01909e  src/chess/san.rs
+dedd2ba340d49f0ac7b863ebbef0b5f218606d14078153078c5ff10a0848d91d  src/chess/types.rs
+a768d554d475270f94cc9cda346306afadbdec2f15df242c343b3f9a3da392ba  src/domain.rs
+656623a42849c9da127e4a2e46a2ad712c726be5c62dc49528184cfe369e1812  src/library.rs
+3cc70addab7d3be23ecbcd7be14f78ae73d3af6a862258e245225467b1407680  src/pgn/reader.rs
+3b7a5ed89122f6b9355813a22b7d3e61ecfbfffe695258f75c0ecd29112de10f  src/pgn.rs
+ed9727650779bfb771acd685e24e32f6466d031bd8ff8626590d09bf1eaf77a1  src/scid/accelerator.rs
+3d054657d0a40bda1e580fe18a722963d22bd086218ec864aeba150e3b23e530  src/scid/writer.rs
+6195357b99e8a225751f4621969a9848e77f23119b1ee6caf9a47e1f2e7a575a  src/scid.rs
+cd67c927aa0e261a6a955e87e536103908cbc327d2be6044c83c8e2d674b499c  src/twocbh/accelerator.rs
+2474a1f5e199b1f88dde887bf61ba052462ef65cd7bbe384211b39dfca3752d4  src/twocbh/fast_index.rs
+837e75c51da62fd89f1a99aacb8303e633554adcfa650777484a556c79f61f5a  src/twocbh/mod.rs
+14cf594b98c62b80ca6cee50f991fe0dfca0bc3d477f0673a24a9f66dbccd638  src/twocbh/moves.rs
+bdbedf3e907b541d46e8ccfa616d8e092101025ea3c55738ba387b385c9aa915  src/twocbh/tests.rs
+29d29f30300b0d926a480b7c7604ca8b0f51966217bcdd8a8176ce7a8c7ae11f  src/twocbh/tokens.rs
+240693e72bb2ff76ce08cd6aedf9e3ab7b5ef618bd7a0faf3db57f4852dbf95e  src/twocbh/tournaments.rs
+320b24037ffc247053ecc73f1c885ca10da4ed692cfd1c5afbd7adecc054d4cc  src/twocbh/writer/tests.rs
+caf5b252675e0e0cad40a5bc299d8ff02da3a30bf31af6fae85f32e6f5aa7f0f  src/twocbh/writer.rs
+Adaptations: src/players.rs verbatim players.rs lines1925–2065,2318–2410,2417–2425,2490–2575; src/position.rs verbatim position.rs lines714–736,765–772 + imports and constant; src/cbv.rs explicit unsupported stub for archives; src/settings.rs supplied isolated cache path only; src/lib.rs/main.rs new standalone adapter. The core format reader/writer and chess implementation unchanged.
+No nonstandard .brettann sidecar enabled. Writer invoked only by disposable staging independent verification.
+Classic move-table ancestry: LICENSE-cbh2pgn contains original MIT copyright 2022 Dominik Klein, verbatim publicly indexed official GitHub LICENSE displayed text with ordinary line wrapping normalized (not raw GitHub-byte claim), SHA256 8e24794be28ad40ff1e860900bd8a2e3f74a95afcc586005568e9ab5a52650e7; verified from CBVault attribution audit acbb40b010737c9d382df36121ccbc2c906b89d1. LICENSE-cbvault and LICENSE-oschess-cb-bridge are the complete audited MIT notices, including only MIT-era code/tables. Latest AGPL oschess CBTool remains separately installed, independently executed, and no AGPL code included here.
+src/guiding.rs: upstream guiding-text parser unchanged except isolated removal of GUI-only load_guiding_image (egui/image dependency), no guiding assets are included or served.
+Standalone package: direct dependencies pinned to exact upstream lock versions; the checked-in independent lock resolves only required transitive packages and can differ from the original GUI application lock. No copied GUI/assets. App integration tests qualify actual release helper against independent native source digests; upstream in-file application tests are not compiled by this isolated reference package.
+New helper main adapter additionally refuses any pre-existing destination family member before writer invocation; native decoder/encoder source remains unchanged.
+Registry cozy-chess0.3.4/cozy-chess-types0.2.2 omit root MIT LICENSE; both exact .cargo_vcs_info.json identify 1d8a04d1510071931132ce11e988ced0d41807c8. Complete upstream root notice is preserved at dependency-notices/cozy-chess-MIT.txt, retrieved from pinned official GitHub source, SHA256 c842e98d11e9c162fd785d273ecf0fdde064d3d01472861ac59ffe0242e02c56. Qualification script verifies identities and copies exact dependency notices.
+The two helper-only excerpt files players.rs and position.rs have final blank separator line removed; selected upstream function bodies and constants remain verbatim.
+
+Extraction context: THIRD_PARTY_NOTICES.md preserves the complete verbatim upstream notice, including references to GUI, artwork, fonts and other original application dependencies. None of those excluded assets or GUI code/dependencies are redistributed by this isolated driver. The generated standalone dependency notice inventory identifies actual linked/package dependencies. The repository preserves extracted file bytes across operating-system checkouts.

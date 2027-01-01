@@ -1,0 +1,9 @@
+# Preserve the exact bytes of independently extracted MIT sources and notices.
+# In particular, Windows Git autocrlf must not alter the pinned license SHA.
+drivers/brett/** -text
+# Package manifests bind the raw checkout to the exact canonical source archive.
+Cargo.lock -text
+/LICENSE -text
+
+# Exact pinned upstream and Debian corroborating license evidence.
+scripts/preview/license-evidence/** -text

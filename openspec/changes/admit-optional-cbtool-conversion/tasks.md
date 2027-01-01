@@ -1,0 +1,5 @@
+- [x] Reuse bounded reference execution and atomic publication; record exact executable identity and configuration in receipt.
+- [x] User-selected optional CBTool route in CLI and accessible desktop; native default, scope and required consent obvious.
+- [ ] Real classic CBH and 2CBH, verified positive parity, wrong/empty/changed output rejection, cancellation and no overwrite/source mutation.
+- [x] Independent current upstream release/source provenance documentation; no AGPL code bundled or linked.
+- [ ] Validate exact core, CLI, desktop, OpenSpec and hosted platform gates before owner review.

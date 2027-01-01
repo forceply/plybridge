@@ -1,0 +1,7 @@
+- [x] Explicit strict PGN plan, child receipt, separate coverage and exact readback API.
+- [x] Bounded stages, no original input supplied, cancellation/kill/reap, folder publication.
+- [x] Explicit CLI write and standalone verification with supplied format.
+- [x] Actual helper-gated cross-format success/refusal, race and failure tests authored.
+- [ ] Run exact combined local and cross-platform qualification including installed helper.
+- [x] Explicit desktop selection, separate verified result, cancellation and receipt export.
+- [ ] Owner-reviewed desktop platform acceptance, release packaging, and larger corpus qualification.

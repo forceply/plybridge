@@ -5,7 +5,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
 [workspace]
-exclude = ["labs/gpui", "labs/slint", "labs/egui", "labs/tauri", "labs/native-dialogs"]
+exclude = ["drivers/brett", "labs/gpui", "labs/slint", "labs/egui", "labs/tauri", "labs/native-dialogs"]
 members = ["crates/conversion", "crates/cli", "crates/desktop"]
 default-members = [".", "crates/conversion", "crates/cli"]
 resolver = "3"

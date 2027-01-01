@@ -1,5 +1,6 @@
 """Native CLI fixture smoke; no private files and no synthetic production path."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -16,7 +17,7 @@ def run(*args):
     return json.loads(p.stdout)
 with tempfile.TemporaryDirectory() as temp:
     directory = Path(temp)
-    db = directory / "fixture.plybyte"
+    db = directory / "fixture.pbyte"
     pgn = directory / "export.pgn"
     report = {"inspection": run("inspect", fixture), "import": run("convert", fixture, db),
               "native_inspection": run("inspect", db), "export": run("convert", db, pgn),
@@ -29,3 +30,84 @@ with tempfile.TemporaryDirectory() as temp:
         report[key]["plan"]["source"] = Path(report[key]["plan"]["source"]).name
         report[key]["plan"]["destination"] = Path(report[key]["plan"]["destination"]).name
     (out / "cli-roundtrip.json").write_text(json.dumps(report, indent=2) + "\n")
+
+# Real public synthetic native source routes, through the exact application CLI.
+native_root = Path("crates/conversion/tests/fixtures/native").resolve()
+with tempfile.TemporaryDirectory() as temp:
+    directory = Path(temp)
+    native_reports = []
+    for rel, count in (
+        ("classic/synthetic-classic.cbh", 1),
+        ("modern/synthetic-modern.2cbh", 1),
+        ("synthetic.cbv", 1),
+        ("scid5/geometry.si5", 112),
+    ):
+        source = native_root / rel
+        destination = directory / (source.stem + "-" + source.suffix[1:] + ".pbyte")
+        preview = run("inspect", source)
+        result = run("convert", source, destination, "--allow-native-projection")
+        verification = run("verify", source, destination, "--allow-native-projection")
+        comparison = run("benchmark", source, "--runs", 1)
+        assert result["outcome"] == "completed" and result["written_records"] == count
+        assert verification["equal"] and verification["source_records"] == count
+        assert comparison["reference_records"] == count
+        assert comparison["lanes"][0]["status"] in ("valid", "scoped")
+        assert comparison["lanes"][0]["trials"][0]["digest"] == comparison["reference_digest"]
+        result["plan"]["source"] = Path(result["plan"]["source"]).name
+        result["plan"]["destination"] = Path(result["plan"]["destination"]).name
+        native_reports.append({"fixture":rel, "preview":preview, "convert":result,
+                               "verify":verification, "benchmark":comparison})
+    # Strict native ChessBase input cannot silently drop source metadata.
+    denied = subprocess.run([str(binary), "--json", "convert",
+                             str(native_root / "classic/synthetic-classic.cbh"),
+                             str(directory / "must-not-exist.pbyte")],
+                            capture_output=True,text=True)
+    assert denied.returncode != 0 and not (directory / "must-not-exist.pbyte").exists()
+    native_reports.append({"strict_chessbase_projection_refused":True})
+    (out / "cli-native-formats.json").write_text(json.dumps(native_reports,indent=2)+"\n")
+
+
+# Publish the complete three-file family, then verify via folder and index.
+with tempfile.TemporaryDirectory() as temp:
+    directory = Path(temp)
+    source = directory / "portable.pgn"
+    source.write_text('[Event "Synthetic SI4 smoke"]\n[Site "Lab"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 $1 {Center} (1. d4 d5) e5 1-0\n', encoding="utf-8")
+    original = source.read_bytes()
+    dest = directory / "published.scid4"
+    result = run("convert", source, dest)
+    assert result["outcome"] == "completed" and result["written_records"] == 1
+    assert {p.name for p in dest.iterdir()} == {"database.si4", "database.sg4", "database.sn4"}
+    by_folder = run("verify", source, dest)
+    by_index = run("verify", source, dest / "database.si4")
+    assert by_folder["equal"] and by_index["equal"]
+    assert source.read_bytes() == original
+    denied = subprocess.run([str(binary), "--json", "convert", str(source), str(dest)], capture_output=True, text=True)
+    assert denied.returncode != 0 and run("verify", source, dest)["equal"]
+    result["plan"]["source"] = source.name
+    result["plan"]["destination"] = dest.name
+    (out / "cli-scid4-family.json").write_text(json.dumps({"conversion": result, "verify_folder": by_folder, "verify_index": by_index, "existing_refused": True}, indent=2) + "\n")
+    query = run("query-benchmark", dest / "database.si4", "--runs", 1)
+    assert len(query["cases"]) == 6
+    assert all(c["full_membership_verified"] for c in query["cases"]), query
+    (out / "cli-query-benchmark.json").write_text(json.dumps(query, indent=2) + "\n")
+
+# Actual separately compiled MIT helper path. No simulated driver output.
+if helper := os.environ.get("PLYBRIDGE_TEST_BRETT"):
+    with tempfile.TemporaryDirectory() as temp:
+        directory = Path(temp)
+        source = directory / "strict.pgn"
+        source.write_text('[Event "Synthetic Brett writer"]\n[Site "Lab"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 (1... c5 2. Nf3) 2. Nf3 Nc6 1-0\n', encoding="utf-8")
+        before = source.read_bytes()
+        reports = []
+        for format in ("cbh", "two-cbh", "si4"):
+            dest = directory / (format + "-folder")
+            receipt = run("brett-write", source, dest, "--destination-format", format, "--brett-writer", helper)
+            verification = run("verify-brett-write", source, dest, "--destination-format", format)
+            assert receipt["outcome"] == "completed" and verification["logical"]["equal"], receipt
+            assert source.read_bytes() == before
+            assert receipt["verification"]["target_coverage"]["games"] == 1
+            receipt["plan"]["source"] = source.name
+            receipt["plan"]["destination"] = dest.name
+            receipt["plan"]["helper"] = Path(helper).name
+            reports.append({"format": format, "receipt":receipt, "verification":verification})
+        (out / "cli-brett-write.json").write_text(json.dumps(reports, indent=2) + "\n")

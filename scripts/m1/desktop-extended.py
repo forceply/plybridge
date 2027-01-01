@@ -20,6 +20,7 @@ out.mkdir(parents=True, exist_ok=True)
 report = {"status": "failed", "checks": {}, "environment": "Disposable X11 / AT-SPI / OS file chooser; no simulated dialog"}
 checks = report["checks"]
 proc = None
+focus_geometry_minheight = None
 
 
 def wait(fn, description, seconds=20):
@@ -53,17 +54,90 @@ def focused():
     return [n["name"] for n in nodes() if n["focused"]]
 
 
+def enabled_button(name):
+    return any(n["name"] == name and n["role"] == "push button" and n["enabled"] and n["sensitive"] for n in nodes())
+
+
+def disabled_button(name):
+    return any(n["name"] == name and n["role"] == "push button" and not (n["enabled"] and n["sensitive"]) for n in nodes())
+
+
+def selected_format(name):
+    # AccessKit exposes explicit toggle state via AT-SPI, independent of visual
+    # styling. Require the exact selected destination control, not substrings.
+    return any(n["name"] == name and (n["checked"] or n["pressed"] or n["selected"]) for n in nodes())
+
+
 def key(*keys):
     xdo("key", "--clearmodifiers", *keys)
 
 
-def navigate(name):
-    for _ in range(30):
-        if name in focused():
+def focused_control_rect(name=None):
+    data, accessibles = at.tree(app)
+    for item, node in zip(data, accessibles):
+        role = item["role"].lower()
+        if not item["focused"] or not ("button" in role or role in ("table", "table cell", "column header", "row header")):
+            continue
+        if name is not None and item["name"] != name:
+            continue
+        component = node.get_component_iface()
+        if not component:
+            raise AssertionError(f"Focused {item['name']} lacks AT-SPI component geometry")
+        # AccessKit's WINDOW coordinates are relative to the client origin.
+        # This is actual laid-out geometry, not the semantic Showing flag.
+        rect = component.get_extents(at.Atspi.CoordType.WINDOW)
+        return {"name": item["name"], "role": role, "x": rect.x, "y": rect.y,
+                "width": rect.width, "height": rect.height}
+    return None
+
+
+def window_size():
+    geometry = dict(line.split("=", 1) for line in
+                    xdo("getwindowgeometry", "--shell", main_window).splitlines() if "=" in line)
+    return int(geometry["WIDTH"]), int(geometry["HEIGHT"])
+
+
+def in_viewport(rect, width, height, min_height):
+    # A partial intersection (or a clipped/zero-size accessible node) is not
+    # a pass. Allow only the two-pixel rounding tolerance of the X11 client.
+    if rect is None:
+        return False
+    minimum = min_height if "button" in rect["role"] else 16
+    return (rect["width"] >= minimum and rect["height"] >= minimum
+            and rect["x"] >= -2 and rect["y"] >= -2
+            and rect["x"] + rect["width"] <= width + 2
+            and rect["y"] + rect["height"] <= height + 2)
+
+
+def assert_focus_visible(name, min_height):
+    width, height = window_size()
+    deadline = time.monotonic() + 4
+    last = None
+    while time.monotonic() < deadline:
+        last = focused_control_rect(name)
+        if in_viewport(last, width, height, min_height):
+            checks.setdefault("focus_geometry", []).append(
+                {**last, "window_width": width, "window_height": height, "minimum_height": min_height})
             return
-        key("Tab")
+        time.sleep(.1)
+    raise AssertionError(f"Focused control not fully visible: {name}, rect={last}, viewport={width}×{height}")
+
+
+def navigate(name, reverse=False):
+    # Geometry is checked after each actual Tab/Shift+Tab focus change,
+    # including buttons passed through en route to the named target.
+    for _ in range(50):
+        if name in focused():
+            if focus_geometry_minheight is not None:
+                assert_focus_visible(name, focus_geometry_minheight)
+            return
+        key("shift+Tab" if reverse else "Tab")
         time.sleep(.15)
-    raise AssertionError(f"Tab did not reach {name}; focused={focused()}")
+        if focus_geometry_minheight is not None:
+            observed = focused_control_rect()
+            if observed is not None:
+                assert_focus_visible(observed["name"], focus_geometry_minheight)
+    raise AssertionError(f"{'Shift+Tab' if reverse else 'Tab'} did not reach {name}; focused={focused()}")
 
 
 def press(name):
@@ -118,7 +192,18 @@ def dialog(title, path=None):
 
 
 def screenshot(name):
-    subprocess.run(["import", "-window", main_window, str(out / name)], check=True)
+    # AT-SPI can expose the new tree before the compositor paints. Retain only
+    # a real, nonblank rendered frame and fail explicitly if none arrives.
+    path = out / name
+    for _ in range(12):
+        subprocess.run(["import", "-window", main_window, str(path)], check=True)
+        variance = float(subprocess.check_output([
+            "identify", "-format", "%[fx:standard_deviation]", str(path)
+        ], text=True))
+        if variance > 0.005:
+            return
+        time.sleep(.25)
+    raise AssertionError(f"No nonblank rendered screenshot: {name}")
 
 
 def verify(a, b):
@@ -133,7 +218,7 @@ try:
     with tempfile.TemporaryDirectory(prefix="plybridge-desktop-m1-") as tmp, (out / "desktop-extended.log").open("w") as log:
         directory = Path(tmp)
         source = directory / "source.pgn"
-        native = directory / "converted.plybyte"
+        native = directory / "converted.pbyte"
         exported = directory / "exported.pgn"
         receipt = directory / "receipt.json"
         shutil.copyfile(fixture, source)
@@ -143,7 +228,10 @@ try:
         main_window = wait(lambda: windows("^PlyBridge.*Convert$"), "No GPUI window")[0]
         xdo("windowsize", main_window, 1160, 820)
         xdo("windowfocus", "--sync", main_window)
-        wait(lambda: has("Select a local PGN"), "No initial workspace")
+        wait(lambda: has("Open source…") and has("Convert chess databases") and has("Files stay on your device."), "Initial source-first workspace missing")
+        assert not has("Choose destination…") and not has("Start conversion") and not has("Source game preview"), "Inactive conversion controls in welcome state"
+        checks["empty_source_first"] = True
+        screenshot("desktop-welcome.png")
         baseline_windows = set(windows(".*"))
         # A real open dialog is cancelled, then reopened using keyboard traversal.
         press("Open source…")
@@ -155,13 +243,27 @@ try:
         wait(lambda: has("Alice Example"), "Real source preview missing")
         wait(lambda: "Open source…" in focused(), "Focus not restored after inspection")
         checks["source_dialog_focus"] = True
+        wait(lambda: has("Choose destination…") and selected_format("PlyByte") and has("Fidelity: Strict"), "Inspected route missing")
+        wait(lambda: has("White wins, 1–0") and has("Draw, ½–½") and has("Result missing"), "Accessible score labels missing")
+        assert not has("Value(WhiteWin)") and not has("Value(Draw)"), "Internal score representation leaked into preview"
+        checks["accessible_preview_results"] = True
+        assert not has("Fidelity and format capabilities"), "Technical details open by default"
+        screenshot("desktop-inspected.png")
+        press("Show technical details")
+        wait(lambda: has("Fidelity and format capabilities"), "Full format capabilities inaccessible")
+        press("Hide technical details")
+        wait(lambda: not has("Fidelity and format capabilities"), "Technical details not collapsed")
+        checks["technical_disclosure"] = True
         press("Choose destination…")
         dialog("Choose destination", native)
-        wait(lambda: has("Path preflight passed"), "Destination preflight missing")
+        wait(lambda: has("Ready to convert."), "Destination preflight missing")
         wait(lambda: "Choose destination…" in focused(), "Destination focus not restored")
         checks["destination_dialog_focus"] = True
+        wait(lambda: enabled_button("Start conversion"), "Admitted destination action not enabled")
         press("Start conversion")
         wait(lambda: has("Completed: 3 records; verification passed; 0 lost fields."), "Keyboard conversion did not complete")
+        wait(lambda: disabled_button("Start conversion"), "Completed destination action remains enabled")
+        checks["destination_action_state"] = True
         checks["keyboard_import"] = verify(source, native)
         press("Export receipt")
         dialog("Export receipt", receipt)
@@ -174,16 +276,74 @@ try:
         # Reopen the real native output and export from the very same desktop session.
         press("Open source…")
         dialog("Open source", native)
-        wait(lambda: has("plybyte-native") and has("Alice Example"), "Native preview missing")
+        wait(lambda: has("PlyByte · 3 records") and has("Alice Example") and selected_format("PGN"), "Friendly native preview missing")
+        wait(lambda: has("Allow PGN format differences") and has("PGN cannot retain internal database IDs."), "Plain explicit PGN fidelity consent missing")
+        press("Show technical details")
+        wait(lambda: has("Source: plybyte-native 0.4.0"), "Exact native driver identity missing from technical disclosure")
+        press("Hide technical details")
+        checks["native_friendly_and_technical_identity"] = True
         press("Choose destination…")
         dialog("Choose destination", exported)
-        wait(lambda: has("Path preflight passed"), "Export preflight missing")
+        wait(lambda: has("Ready to convert."), "Export preflight missing")
         press("Start conversion")
         wait(lambda: has("Completed: 3 records; verification passed; 0 lost fields."), "Reverse GUI conversion failed")
         checks["keyboard_export"] = verify(source, exported)
         assert hashlib.sha256(source.read_bytes()).hexdigest() == before
         checks["source_unchanged"] = True
         screenshot("desktop-reverse.png")
+        # Select the fresh SCID folder destination in the same real workspace.
+        si4_source = directory / "si4-source.pgn"
+        si4 = directory / "converted.scid4"
+        si4_source.write_text('[Event "SCID family fixture"]\n[Site "Lab"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 $1 {Center} (1. d4 d5) e5 1-0\n', encoding="utf-8")
+        press("Open source…")
+        dialog("Open source", si4_source)
+        wait(lambda: has("SCID family fixture"), "SCID source preview missing")
+        press("SCID folder")
+        wait(lambda: selected_format("SCID folder"), "SCID destination format missing")
+        press("Choose destination…")
+        dialog("Choose a new SCID database folder name", si4)
+        wait(lambda: has("Ready to convert."), "SCID destination preflight missing")
+        press("Start conversion")
+        wait(lambda: has("Completed: 1 records; verification passed; 0 lost fields."), "SCID GUI conversion did not complete")
+        assert {p.name for p in si4.iterdir()} == {"database.si4", "database.sg4", "database.sn4"}
+        checks["keyboard_scid4_folder"] = verify(si4_source, si4)
+        screenshot("desktop-scid4.png")
+        press("Benchmark queries")
+        wait(lambda: has("Query benchmark complete: 6 of 6 workloads verified"), "Representative query benchmark failed", 45)
+        wait(lambda: has("Representative query benchmark"), "Query-only results panel missing")
+        checks["keyboard_query_benchmark"] = True
+        screenshot("desktop-query-benchmark.png")
+        # Actual bundled standalone MIT helper, selected from the app's
+        # trusted test installation beside the desktop executable.
+        assert (desktop.parent / "brett-format-driver").is_file()
+        press("More drivers…")
+        press("Brett: write fresh CBH…")
+        brett = directory / "verified-cbh-folder"
+        dialog("Choose new verified Brett output folder name", brett)
+        wait(lambda: has("Brett writer Completed; exact portable verification passed."), "Brett GUI writer did not complete", 45)
+        result = json.loads(subprocess.check_output([str(cli), "--json", "verify-brett-write", str(si4_source), str(brett), "--destination-format", "cbh"], text=True))
+        assert result["logical"]["equal"] and result["logical"]["source_records"] == 1
+        checks["keyboard_brett_writer"] = True
+        screenshot("desktop-brett-writer.png")
+        press("Hide more drivers")
+        # Select the bundled independent helper for a truly comparable
+        # comment-free export workflow. No native chooser should be needed.
+        bench_source = directory / "benchmark-source.pgn"
+        bench_source.write_text('[Event "Brett benchmark fixture"]\n[Site "Lab"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 1-0\n', encoding="utf-8")
+        press("Open source…")
+        dialog("Open source", bench_source)
+        wait(lambda: has("Brett benchmark fixture"), "Independent export source preview missing")
+        press("More drivers…")
+        press("Compare Brett export…")
+        wait(lambda: has("Benchmark completed: 1 records; 2 measured driver lanes."), "Bundled Brett benchmark did not complete without a chooser", 45)
+        # Both separate lane measurement labels must be present to assistive
+        # technology, even if their text is identical. GPUI debug aborts on
+        # duplicate accessibility IDs; optimized builds can silently omit one.
+        wait(lambda: has("Brett independent format helper (caller-selected)") and sum(1 for n in nodes() if (n["name"] or "").startswith("Verified · ")) == 2, "Independent export lanes not both verified and accessible")
+        assert not has("Not equivalent / failed") and not has("Not ranked")
+        checks["keyboard_bundled_brett_benchmark"] = True
+        screenshot("desktop-brett-benchmark.png")
+        press("Hide more drivers")
         # Application theme only, no system preference changes.
         if has("Dark appearance"):
             press("Dark appearance")
@@ -194,23 +354,95 @@ try:
             press("Larger text")
             wait(lambda: has(f"Text size {percent}%"), f"No {percent}% text state")
         screenshot("desktop-dark-200.png")
+        # Require *visual viewport containment*, not semantic focus alone.
+        # At 200% every normal route button is at least 88 logical pixels high
+        # and wide; tolerate four pixels of borders/rounding.
+        focus_geometry_minheight = 84
+        navigate("Open source…")
+        navigate("Choose destination…")
+        screenshot("desktop-dark-200-destination-focus.png")
+        navigate("Show technical details")
+        screenshot("desktop-dark-200-technical-focus.png")
+        # Reverse Tab through the route, then expand nested driver choices.
+        # We only focus these controls, not activate any destructive workflow.
+        navigate("More drivers…", reverse=True)
+        key("Return")
+        wait(lambda: has("Hide more drivers"), "Nested driver actions did not expand")
+        for name in ("Compare SCID writers…", "Compare PGN export…",
+                     "Compare Brett export…", "Brett: write fresh CBH…",
+                     "Brett: write 2CBH (no annotations)…", "Brett: write fresh SI4…"):
+            navigate(name)
+        screenshot("desktop-dark-200-driver-focus.png")
+        navigate("Hide more drivers", reverse=True)
+        key("Return")
+        wait(lambda: has("More drivers…"), "Nested driver actions did not collapse")
+        navigate("Show technical details")
+        # Deliberate user wheel scrolling while keeping focus is permitted.
+        # This check is separate from all keyboard reveal assertions; it
+        # actually scrolls away from the focused control and never into it.
+        width, height = window_size()
+        xdo("mousemove", "--window", main_window, 20, 20)
+        xdo("click", "--repeat", 15, 4)
+        wait(lambda: (rect := focused_control_rect("Show technical details")) is not None
+             and rect["y"] + rect["height"] > height + 2,
+             "Manual wheel scrolling was snapped back to keyboard focus", 5)
+        time.sleep(.6)
+        manual_rect = focused_control_rect("Show technical details")
+        assert manual_rect is not None and manual_rect["y"] + manual_rect["height"] > height + 2
+        checks["manual_scroll_preserved"] = manual_rect
+        # New keyboard focus reveals its own bounds again, without any
+        # harness scrolling into view, and focus stays on the correct control.
+        navigate("Open source…")
+        # Inspect a real previously verified CBH output to qualify the nested
+        # optional driver chooser and fidelity policy at 200% as well.
+        cbh_header = next(brett.rglob("*.cbh"))
+        key("Return")
+        dialog("Open source", cbh_header)
+        wait(lambda: has("ChessBase CBH") and has("Choose installed CBTool…"), "CBH optional driver route missing")
+        navigate("Choose installed CBTool…")
+        navigate("Allow playable-game export")
+        navigate("More drivers…")
+        key("Return")
+        wait(lambda: has("Compare ChessBase export…"), "Nested CBH comparison missing")
+        navigate("Compare ChessBase export…")
+        navigate("Show technical details")
+        screenshot("desktop-dark-200-cbh-focus.png")
         checks["text_200"] = True
+        # Leave 200% containment assertion only after reaching the header;
+        # each subsequent scale change uses its own physical-size floor.
+        navigate("Smaller text")
         for percent in (175, 150, 125, 100):
+            focus_geometry_minheight = int(percent * .44) - 4
             press("Smaller text")
             wait(lambda: has(f"Text size {percent}%"), f"No {percent}% text state")
+            assert_focus_visible("Smaller text", focus_geometry_minheight)
         press("Light appearance")
         wait(lambda: has("Dark appearance"), "Light appearance state missing")
+        xdo("windowsize", main_window, 760, 820)
+        wait(lambda: window_size() == (760, 820), "Narrow window not settled")
+        assert_focus_visible("Dark appearance", focus_geometry_minheight)
+        navigate("Open source…")
+        screenshot("desktop-narrow.png")
+        navigate("Choose destination…")
+        navigate("Show technical details")
+        screenshot("desktop-narrow-technical-focus.png")
+        xdo("windowsize", main_window, 1160, 820)
+        checks["narrow_route_focus"] = True
+        focus_geometry_minheight = None
         # Cancellation of actual native conversion; fixture is intentionally large enough to observe progress.
         long_source = directory / "cancel-source.pgn"
-        cancelled = directory / "cancelled.plybyte"
-        long_source.write_text('[Event "Cancellation fixture"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 *\n\n' * 40000)
+        cancelled = directory / "cancelled.pbyte"
+        # The optimized durable batch completes small inputs much faster. Use a
+        # bounded richer 100k fixture so the actual keyboard has time to cancel
+        # a real in-flight operation, not a synthetic delayed callback.
+        long_source.write_text('[Event "Cancellation fixture"]\n[Result "*"]\n\n1. e4 {Center} (1. d4 d5 2. c4) e5 2. Nf3 Nc6 *\n\n' * 100000)
         long_hash = hashlib.sha256(long_source.read_bytes()).hexdigest()
         press("Open source…")
         dialog("Open source", long_source)
         wait(lambda: has("Cancellation fixture"), "Long source preview missing")
         press("Choose destination…")
         dialog("Choose destination", cancelled)
-        wait(lambda: has("Path preflight passed"), "Cancellation destination preflight missing")
+        wait(lambda: has("Ready to convert."), "Cancellation destination preflight missing")
         press("Start conversion")
         wait(lambda: has("Cancel operation"), "No Cancel button during conversion")
         press("Cancel operation")
@@ -223,6 +455,11 @@ try:
         report["status"] = "passed"
 except Exception as exc:
     report["error"] = str(exc)
+    if proc and proc.poll() is None:
+        try:
+            report["accessible_nodes_at_failure"] = [{"role": n["role"], "name": n["name"], "text": n["text"], "enabled": n["enabled"], "sensitive": n["sensitive"], "checked": n["checked"], "pressed": n["pressed"], "selected": n["selected"]} for n in nodes()]
+        except Exception:
+            pass
     if proc and proc.poll() is None:
         try:
             screenshot("desktop-extended-failure.png")

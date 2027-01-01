@@ -1,0 +1,9 @@
+## Design
+
+The application uses state-dependent presentation within one GPUI workspace. The initial card has a large source chooser, supported format families and a short local/verified-output explanation. During inspection and failed inspection it retains the selected path, status and cancellation/recovery actions instead of rendering a disabled form.
+
+Inspected routes use source and destination cards alongside each other only when effective viewport space allows. At narrower widths or larger text they stack; text and hit areas scale with the existing 100–200% zoom. Destination format choices exclude unavailable/same-format targets and report the selected choice through the button's toggle state plus a textual label. The current driver's identifier and file location remain visible; versions and detailed format constraints are available via an expandable technical panel.
+
+Conversion and benchmark actions stay in the work area. A live status region is always present for inspected routes; outcome/evidence appears in a separate result section where benchmark equivalent/scoped/invalid states remain explicit and unverified output cannot masquerade as published. Source warnings, runtime warnings, errors and loss/coverage evidence are never hidden by technical disclosure. The preview has no table before inspection and sizes to a bounded number of actual rows, with the existing native table supporting longer lists. Changing route parameters discards an obsolete receipt so a previous route cannot be mistaken for a current result.
+
+Native file dialogs and the existing focus handles remain intact. The extended AT-SPI harness asserts absence of inactive actions on welcome, disclosure state, existing actual native-conversion round trips, fresh SCID output, cancellation, and keyboard reachability at enlarged text and narrow width. Actual screenshots, not mockups, are the visual acceptance evidence.
