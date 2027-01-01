@@ -531,12 +531,17 @@ fn run_writer(
             fail(format!("Cannot start standalone Brett writer: {e}"))
         })?));
     let start = Instant::now();
+    let mut observed_exit = None;
     loop {
         cancel.check()?;
         if start.elapsed() > MAX_WALL {
             return Err(fail("Brett writer exceeded 10-minute bound"));
         }
-        if let Some(status) = running.0.as_mut().expect("child live").try_wait()? {
+        let status = match observed_exit.take() {
+            Some(status) => Some(status),
+            None => running.0.as_mut().expect("child live").try_wait()?,
+        };
+        if let Some(status) = status {
             running.0.take();
             if !status.success() {
                 let mut message = String::new();
@@ -566,7 +571,7 @@ fn run_writer(
         // that precise code only; never skip a denied path or reuse a partial
         // count. The next loop always polls child status and, on success,
         // performs the strict final scan before independent readback.
-        monitor_with_retry(
+        let live_observation = monitor_with_retry(
             cfg!(windows),
             true,
             || monitor_pair(output, scratch, log, true),
@@ -578,15 +583,32 @@ fn run_writer(
                 // The diagnostics bound is checked even when the two directory
                 // observations cannot yet complete.
                 monitor_log(log).map_err(ScanFailure::into_failure)?;
+                // Once exit is actually observed, the live scan is no
+                // longer relevant. Never accept its partial count; route to
+                // the ordinary exit-status/final-scan path immediately.
+                if let Some(status) = running.0.as_mut().expect("child live").try_wait()? {
+                    observed_exit = Some(status);
+                    return Err(fail("Brett child exited during live observation"));
+                }
                 thread::sleep(WINDOWS_SCAN_RETRY_DELAY);
                 cancel.check()?;
                 if start.elapsed() > MAX_WALL {
                     return Err(fail("Brett writer exceeded 10-minute bound"));
                 }
+                if let Some(status) = running.0.as_mut().expect("child live").try_wait()? {
+                    observed_exit = Some(status);
+                    return Err(fail("Brett child exited during live observation"));
+                }
                 Ok(())
             },
-        )
-        .map_err(|e| {
+        );
+        if observed_exit.is_some() {
+            // The callback can set this only after observing an actual child
+            // exit and returning an interruption of the incomplete live walk.
+            // All real policy and I/O failures still use the error below.
+            continue;
+        }
+        live_observation.map_err(|e| {
             if e.cancelled {
                 e
             } else {
