@@ -835,6 +835,10 @@ impl TwoCbhWriter {
         let mut lid_file = File::create(&lid_tmp)
             .with_context(|| format!("creating temporary 2LID names {}", lid_tmp.display()))?;
         lid_file.write_all(&lid_header(1, 0))?;
+        // PlyBridge local patch: an absent annotator must reference a real
+        // blank player record, not a fixed ID that can name a participant.
+        let mut names = NameTables::default();
+        names.intern_player(&mut lid_file, None, None)?;
 
         Ok(Self {
             stem: stem.to_path_buf(),
@@ -847,7 +851,7 @@ impl TwoCbhWriter {
             cbg_file: Some(cbg_file),
             cba_file: Some(cba_file),
             lid_file: Some(lid_file),
-            names: NameTables::default(),
+            names,
             cbg_offset: CBG_HEADER,
             cba_offset: CBG_HEADER,
             games: 0,
@@ -1007,7 +1011,8 @@ impl TwoCbhWriter {
         record[0x18..0x1c].copy_from_slice(&white.to_le_bytes());
         record[0x20..0x24].copy_from_slice(&black.to_le_bytes());
         record[0x28..0x2c].copy_from_slice(&event.to_le_bytes());
-        record[0x30..0x34].copy_from_slice(&2u32.to_le_bytes());
+        let empty_annotator = self.names.player_id(None, None)?;
+        record[0x30..0x34].copy_from_slice(&empty_annotator.to_le_bytes());
         record[0x38..0x3c].copy_from_slice(&source.to_le_bytes());
         record[0x40..0x50].fill(0xff);
         let packed = (u32::from(round) << 16) | u32::from(encode_result(game.result()));

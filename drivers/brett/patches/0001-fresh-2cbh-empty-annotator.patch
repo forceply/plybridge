@@ -1,0 +1,16 @@
+diff --git a/drivers/brett/src/twocbh/writer.rs b/drivers/brett/src/twocbh/writer.rs
+index c9b661a..15e5e5c 100644
+--- a/drivers/brett/src/twocbh/writer.rs
++++ b/drivers/brett/src/twocbh/writer.rs
+@@ -837,0 +838,4 @@ impl TwoCbhWriter {
++        // PlyBridge local patch: an absent annotator must reference a real
++        // blank player record, not a fixed ID that can name a participant.
++        let mut names = NameTables::default();
++        names.intern_player(&mut lid_file, None, None)?;
+@@ -850 +854 @@ impl TwoCbhWriter {
+-            names: NameTables::default(),
++            names,
+@@ -1010 +1014,2 @@ impl TwoCbhWriter {
+-        record[0x30..0x34].copy_from_slice(&2u32.to_le_bytes());
++        let empty_annotator = self.names.player_id(None, None)?;
++        record[0x30..0x34].copy_from_slice(&empty_annotator.to_le_bytes());
