@@ -109,6 +109,7 @@ pub struct FormatSuiteReport {
     pub canonicalization_seconds: f64,
     pub source_unchanged: bool,
     pub scratch_budget_bytes: u64,
+    pub scratch_reserve_bytes: u64,
     pub scratch_cleaned: bool,
     pub scratch_cleanup_warning: Option<String>,
     pub query_config: QueryBenchmarkConfig,
@@ -933,8 +934,8 @@ fn run_suite(
         source_exhausted:prefix.source_exhausted,source_bytes:prefix.source_bytes,source_sha256:prefix.source_sha256,
         canonical_bytes:prefix.canonical_bytes,canonical_sha256:prefix.logical_digest,
         canonical_digest_schema:"plybridge-logical-v2-sha256 (strict authored portable Game, ordered)".into(),
-        canonicalization_seconds,source_unchanged:true,scratch_budget_bytes:config.scratch_budget_bytes,scratch_cleaned:false,scratch_cleanup_warning:None,query_config:config.query,
-        methodology:"Strict first-N authored PGN records, canonicalized then independently reopened, original file SHA256 before/after (streamed original input cap 128 GiB; source_exhausted means EOF actually observed, false at exact cap). All fresh native families verified with zero authored loss; only admitted target-generated SI4/Brett metadata normalized. Build is verified end-to-end once, not a repeated write ranking; PGN canonicalization is separate. Storage is logical regular-file length (not filesystem allocated blocks), including persistent family and native auxiliary bytes; disposable PGN query index bytes separately reported. Full read is fresh native handle + complete normalized logical SHA256, one warmup and rotating format order, OS cache may be warm. Query work uses one fixed configuration and independent full streamed oracle, exact per-source membership, same-corpus sequence and explorer evidence; independently warmed trials, not paired speed rankings. Unsupported, unverified or mismatched operations are never ranked. Scratch guard is observed (not preallocated hard quota). No output is uploaded. Owned scratch cleanup is checked before successful return and any residue is reported.".into(),
+        canonicalization_seconds,source_unchanged:true,scratch_budget_bytes:config.scratch_budget_bytes,scratch_reserve_bytes:crate::format_suite_stage::safety_reserve(config.scratch_budget_bytes),scratch_cleaned:false,scratch_cleanup_warning:None,query_config:config.query,
+        methodology:"Strict first-N authored PGN records, canonicalized then independently reopened, original file SHA256 before/after (streamed original input cap 128 GiB; source_exhausted means EOF actually observed, false at exact cap). All fresh native families verified with zero authored loss; only admitted target-generated SI4/Brett metadata normalized. Build is verified end-to-end once, not a repeated write ranking; PGN canonicalization is separate. Storage is logical regular-file length (not filesystem allocated blocks), including persistent family and native auxiliary bytes; disposable PGN query index bytes separately reported. Full read is fresh native handle + complete normalized logical SHA256, one warmup and rotating format order, OS cache may be warm. Query work uses one fixed configuration and independent full streamed oracle, exact per-source membership, same-corpus sequence and explorer evidence; independently warmed trials, not paired speed rankings. Unsupported, unverified or mismatched operations are never ranked. Scratch guard is observed (not preallocated hard quota); minimum free-space reserve is max(1 GiB, selected byte budget/8). No output is uploaded. Owned scratch cleanup is checked before successful return and any residue is reported.".into(),
         lanes:lanes.into_iter().map(|l|l.report).collect(),
     })
 }

@@ -14,7 +14,13 @@ use std::{
     time::Duration,
 };
 
-const FREE_RESERVE: u64 = 256 * 1024 * 1024;
+const MIN_FREE_RESERVE: u64 = 1 << 30;
+
+/// Retain at least 1 GiB and proportionally more for large requested suites.
+/// This is an observed free-space guard, not an OS-enforced quota.
+pub(crate) fn safety_reserve(budget: u64) -> u64 {
+    MIN_FREE_RESERVE.max(budget / 8)
+}
 const GUARD_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_DEPTH: usize = 16;
 const MAX_ENTRIES: usize = 4096;
@@ -148,9 +154,10 @@ fn observed_bytes(path: &Path, budget: u64) -> Result<u64> {
 fn measure(root: &Path, budget: u64) -> Result<()> {
     observed_bytes(root, budget)?;
     let free = available_space(root)?;
-    if free < FREE_RESERVE {
+    let reserve = safety_reserve(budget);
+    if free < reserve {
         return Err(fail(format!(
-            "Scratch volume has {free} free bytes, below the {FREE_RESERVE}-byte safety reserve"
+            "Scratch volume has {free} free bytes, below the {reserve}-byte safety reserve"
         )));
     }
     Ok(())
@@ -180,7 +187,7 @@ impl SuiteStage {
         }
         let parent = parent.canonicalize()?;
         let required = budget
-            .checked_add(FREE_RESERVE)
+            .checked_add(safety_reserve(budget))
             .ok_or_else(|| fail("Scratch ceiling plus safety reserve overflows"))?;
         let free = available_space(&parent)?;
         if free < required {
@@ -528,6 +535,15 @@ mod tests {
 1. d4 d5 2. c4 e6 0-1
 "#;
     const BUDGET: u64 = 2 * 1024 * 1024;
+
+    #[test]
+    fn safety_reserve_scales_without_overflow() {
+        assert_eq!(safety_reserve(1), 1 << 30);
+        assert_eq!(safety_reserve(2 << 30), 1 << 30);
+        assert_eq!(safety_reserve(32 << 30), 4 << 30);
+        assert_eq!(safety_reserve(64 << 30), 8 << 30);
+        assert_eq!(safety_reserve(u64::MAX), u64::MAX / 8);
+    }
 
     #[test]
     fn rich_ordered_selected_prefix_and_original_unchanged() {

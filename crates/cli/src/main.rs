@@ -281,10 +281,11 @@ fn print_format_suite(report: &core::FormatSuiteReport) {
         report.canonical_sha256, report.canonical_digest_schema
     );
     println!(
-        "Canonical sample: {}, prepared in {:.3} s; scratch budget {}",
+        "Canonical sample: {}, prepared in {:.3} s; scratch budget {}, free-space reserve {}",
         suite_bytes(Some(report.canonical_bytes)),
         report.canonicalization_seconds,
-        suite_bytes(Some(report.scratch_budget_bytes))
+        suite_bytes(Some(report.scratch_budget_bytes)),
+        suite_bytes(Some(report.scratch_reserve_bytes))
     );
     println!("Owned scratch cleaned: {}", report.scratch_cleaned);
     if let Some(warning) = &report.scratch_cleanup_warning {

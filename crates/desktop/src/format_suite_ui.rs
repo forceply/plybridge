@@ -570,9 +570,10 @@ impl Workspace {
                 "Source changed — results are not ranked."
             }))
             .child(Label::new(format!(
-                "Shared PGN preparation: {} · scratch limit {}",
+                "Shared PGN preparation: {} · scratch limit {} · reserve {}",
                 seconds(Some(report.canonicalization_seconds)),
-                bytes(Some(report.scratch_budget_bytes))
+                bytes(Some(report.scratch_budget_bytes)),
+                bytes(Some(report.scratch_reserve_bytes))
             )));
         result = result.child(
             Label::new(if report.scratch_cleaned {
