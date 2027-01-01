@@ -9,6 +9,8 @@ use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
 use gpui_kit::component::*;
 use gpui_kit::*;
 use plybridge_conversion as core;
+mod focus_geometry;
+mod focus_reveal;
 mod preview_result;
 use std::{
     path::PathBuf,
@@ -126,6 +128,7 @@ struct Workspace {
     dark: bool,
     show_details: bool,
     show_drivers: bool,
+    focus_reveal: focus_reveal::FocusReveal,
 }
 impl Workspace {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -156,6 +159,7 @@ impl Workspace {
             dark,
             show_details: false,
             show_drivers: false,
+            focus_reveal: focus_reveal::FocusReveal::default(),
         };
         // Optional local source argument for opening files and reproducible runtime tests.
         let mut args = std::env::args_os().skip(1);
@@ -579,6 +583,8 @@ impl Workspace {
 }
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.focus_reveal.begin_render(window, cx);
+        let reveal = &self.focus_reveal;
         let busy = self.busy();
         let scale = self.scale as f32 / 100.;
         let control_height = px(44. * scale);
@@ -622,42 +628,48 @@ impl Render for Workspace {
                     .items_center()
                     .child(Label::new(format!("Text size {}%", self.scale)))
                     .child(
-                        Button::new("smaller")
-                            .label("Smaller text")
-                            .h(control_height)
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.set_scale(this.scale.saturating_sub(25), w, cx);
-                            })),
+                        reveal.wrap(
+                            Button::new("smaller")
+                                .label("Smaller text")
+                                .h(control_height)
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    this.set_scale(this.scale.saturating_sub(25), w, cx);
+                                })),
+                        ),
                     )
                     .child(
-                        Button::new("larger")
-                            .label("Larger text")
-                            .h(control_height)
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.set_scale(this.scale + 25, w, cx);
-                            })),
+                        reveal.wrap(
+                            Button::new("larger")
+                                .label("Larger text")
+                                .h(control_height)
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    this.set_scale(this.scale + 25, w, cx);
+                                })),
+                        ),
                     )
                     .child(
-                        Button::new("appearance")
-                            .label(if self.dark {
-                                "Light appearance"
-                            } else {
-                                "Dark appearance"
-                            })
-                            .h(control_height)
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.dark = !this.dark;
-                                Theme::change(
-                                    if this.dark {
-                                        ThemeMode::Dark
-                                    } else {
-                                        ThemeMode::Light
-                                    },
-                                    Some(w),
-                                    cx,
-                                );
-                                this.set_scale(this.scale, w, cx);
-                            })),
+                        reveal.wrap(
+                            Button::new("appearance")
+                                .label(if self.dark {
+                                    "Light appearance"
+                                } else {
+                                    "Dark appearance"
+                                })
+                                .h(control_height)
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    this.dark = !this.dark;
+                                    Theme::change(
+                                        if this.dark {
+                                            ThemeMode::Dark
+                                        } else {
+                                            ThemeMode::Light
+                                        },
+                                        Some(w),
+                                        cx,
+                                    );
+                                    this.set_scale(this.scale, w, cx);
+                                })),
+                        ),
                     ),
             );
         let source_button = Button::new("source")
@@ -688,6 +700,7 @@ impl Render for Workspace {
             .v_flex()
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&reveal.scroll)
             .p_5()
             .gap_3()
             .bg(cx.theme().background)
@@ -701,7 +714,7 @@ impl Render for Workspace {
                 .bg(cx.theme().muted)
                 .child(Label::new("Convert chess databases").text_2xl().line_height(rems(1.8)).font_semibold())
                 .child(Label::new("Choose a local database to inspect and convert."))
-                .child(source_button.primary().h(px(64. * scale)).w_full())
+                .child(reveal.wrap(source_button.primary().h(px(64. * scale)).w_full()))
                 .child(Label::new("PGN · PlyByte · ChessBase · SCID").font_semibold())
                 .child(Label::new("Files stay on your device. Outputs are verified without replacing existing files."));
             if self.source.is_some() {
@@ -713,17 +726,19 @@ impl Render for Workspace {
             }
             if busy {
                 welcome = welcome.child(
-                    Button::new("cancel")
-                        .label("Cancel operation")
-                        .h(control_height)
-                        .track_focus(&self.operation_focus)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(c) = &this.cancel {
-                                c.cancel();
-                                this.status = "Cancellation requested…".into();
-                                cx.notify();
-                            }
-                        })),
+                    reveal.wrap(
+                        Button::new("cancel")
+                            .label("Cancel operation")
+                            .h(control_height)
+                            .track_focus(&self.operation_focus)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(c) = &this.cancel {
+                                    c.cancel();
+                                    this.status = "Cancellation requested…".into();
+                                    cx.notify();
+                                }
+                            })),
+                    ),
                 );
             }
             return root
@@ -1003,53 +1018,61 @@ impl Render for Workspace {
         let mut actions = div().h_flex().flex_wrap().items_center().gap_2();
         if busy {
             actions = actions.child(
-                Button::new("cancel")
-                    .label("Cancel operation")
-                    .h(control_height)
-                    .track_focus(&self.operation_focus)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(c) = &this.cancel {
-                            c.cancel();
-                            this.status = "Cancellation requested…".into();
-                            cx.notify();
-                        }
-                    })),
+                reveal.wrap(
+                    Button::new("cancel")
+                        .label("Cancel operation")
+                        .h(control_height)
+                        .track_focus(&self.operation_focus)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(c) = &this.cancel {
+                                c.cancel();
+                                this.status = "Cancellation requested…".into();
+                                cx.notify();
+                            }
+                        })),
+                ),
             );
         } else {
             actions = actions.child(
-                Button::new("convert")
-                    .label("Start conversion")
-                    .large()
-                    .h(px(52. * scale))
-                    .min_w(px(206. * scale))
-                    .track_focus(&self.operation_focus)
-                    .primary()
-                    // Keep the real action disabled for invalid or already-created destinations.
-                    // Start still independently rechecks path admission against races.
-                    .disabled(self.preflight().is_err())
-                    .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
+                reveal.wrap(
+                    Button::new("convert")
+                        .label("Start conversion")
+                        .large()
+                        .h(px(52. * scale))
+                        .min_w(px(206. * scale))
+                        .track_focus(&self.operation_focus)
+                        .primary()
+                        // Keep the real action disabled for invalid or already-created destinations.
+                        // Start still independently rechecks path admission against races.
+                        .disabled(self.preflight().is_err())
+                        .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
+                ),
             );
         }
         if !busy {
             actions = actions.child(
-                Button::new("benchmark")
-                    .label("Benchmark read")
-                    .h(control_height)
-                    .disabled(self.inspection.is_none())
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.start_benchmark(None, window, cx)),
-                    ),
+                reveal.wrap(
+                    Button::new("benchmark")
+                        .label("Benchmark read")
+                        .h(control_height)
+                        .disabled(self.inspection.is_none())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.start_benchmark(None, window, cx)
+                        })),
+                ),
             );
         }
         if !busy {
             actions = actions.child(
-                Button::new("query-benchmark")
-                    .label("Benchmark queries")
-                    .h(control_height)
-                    .disabled(self.inspection.is_none())
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.start_query_benchmark(window, cx)),
-                    ),
+                reveal.wrap(
+                    Button::new("query-benchmark")
+                        .label("Benchmark queries")
+                        .h(control_height)
+                        .disabled(self.inspection.is_none())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.start_query_benchmark(window, cx)
+                        })),
+                ),
             );
         }
         if !busy
@@ -1065,18 +1088,20 @@ impl Render for Workspace {
             })
         {
             actions = actions.child(
-                Button::new("more-drivers")
-                    .label(if self.show_drivers {
-                        "Hide more drivers"
-                    } else {
-                        "More drivers…"
-                    })
-                    .h(control_height)
-                    .aria_expanded(self.show_drivers)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_drivers = !this.show_drivers;
-                        cx.notify();
-                    })),
+                reveal.wrap(
+                    Button::new("more-drivers")
+                        .label(if self.show_drivers {
+                            "Hide more drivers"
+                        } else {
+                            "More drivers…"
+                        })
+                        .h(control_height)
+                        .aria_expanded(self.show_drivers)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_drivers = !this.show_drivers;
+                            cx.notify();
+                        })),
+                ),
             );
         }
         if !busy
@@ -1085,17 +1110,19 @@ impl Render for Workspace {
         {
             if info.driver.format == core::Format::Pgn && core::Format::Scid4.writable() {
                 actions = actions.child(
-                    Button::new("compare-scid-writes")
-                        .label("Compare SCID writers…")
-                        .h(control_height)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .set_title("Select trusted installed Scid tkscid")
-                                .pick_file()
-                            {
-                                this.start_benchmark_selected(None, Some(path), window, cx);
-                            }
-                        })),
+                    reveal.wrap(
+                        Button::new("compare-scid-writes")
+                            .label("Compare SCID writers…")
+                            .h(control_height)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .set_title("Select trusted installed Scid tkscid")
+                                    .pick_file()
+                                {
+                                    this.start_benchmark_selected(None, Some(path), window, cx);
+                                }
+                            })),
+                    ),
                 );
             }
             let choice = match info.driver.format {
@@ -1113,17 +1140,22 @@ impl Render for Workspace {
             };
             if let Some((backend, label)) = choice {
                 actions = actions.child(
-                    Button::new("compare-external")
-                        .label(label)
-                        .h(control_height)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .set_title(format!("Select trusted installed {}", backend.label()))
-                                .pick_file()
-                            {
-                                this.start_benchmark(Some((backend, path)), window, cx);
-                            }
-                        })),
+                    reveal.wrap(
+                        Button::new("compare-external")
+                            .label(label)
+                            .h(control_height)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .set_title(format!(
+                                        "Select trusted installed {}",
+                                        backend.label()
+                                    ))
+                                    .pick_file()
+                                {
+                                    this.start_benchmark(Some((backend, path)), window, cx);
+                                }
+                            })),
+                    ),
                 );
             }
         }
@@ -1135,39 +1167,41 @@ impl Render for Workspace {
                 .is_some_and(|i| core::ReferenceBackend::Brett.supports(i.driver.format))
         {
             actions = actions.child(
-                Button::new("compare-brett")
-                    .label("Compare Brett export…")
-                    .h(control_height)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        // A standalone helper distributed beside this binary is part
-                        // of the trusted installation; otherwise let the operator
-                        // explicitly choose its independent executable.
-                        let packaged = std::env::current_exe()
-                            .ok()
-                            .and_then(|p| {
-                                p.parent().map(|d| {
-                                    d.join(if cfg!(windows) {
-                                        "brett-format-driver.exe"
-                                    } else {
-                                        "brett-format-driver"
+                reveal.wrap(
+                    Button::new("compare-brett")
+                        .label("Compare Brett export…")
+                        .h(control_height)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            // A standalone helper distributed beside this binary is part
+                            // of the trusted installation; otherwise let the operator
+                            // explicitly choose its independent executable.
+                            let packaged = std::env::current_exe()
+                                .ok()
+                                .and_then(|p| {
+                                    p.parent().map(|d| {
+                                        d.join(if cfg!(windows) {
+                                            "brett-format-driver.exe"
+                                        } else {
+                                            "brett-format-driver"
+                                        })
                                     })
                                 })
-                            })
-                            .filter(|p| p.is_file());
-                        let path = packaged.or_else(|| {
-                            rfd::FileDialog::new()
-                                .set_title("Select trusted MIT Brett helper")
-                                .set_parent(window)
-                                .pick_file()
-                        });
-                        if let Some(path) = path {
-                            this.start_benchmark(
-                                Some((core::ReferenceBackend::Brett, path)),
-                                window,
-                                cx,
-                            );
-                        }
-                    })),
+                                .filter(|p| p.is_file());
+                            let path = packaged.or_else(|| {
+                                rfd::FileDialog::new()
+                                    .set_title("Select trusted MIT Brett helper")
+                                    .set_parent(window)
+                                    .pick_file()
+                            });
+                            if let Some(path) = path {
+                                this.start_benchmark(
+                                    Some((core::ReferenceBackend::Brett, path)),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })),
+                ),
             );
         }
         if !busy
@@ -1190,58 +1224,64 @@ impl Render for Workspace {
                 ),
                 ("brett-si4", core::Format::Scid4, "Brett: write fresh SI4…"),
             ] {
-                actions = actions.child(Button::new(id).label(label).h(control_height).on_click(
-                    cx.listener(move |this, _, window, cx| {
-                        this.start_brett_write(format, window, cx)
-                    }),
-                ));
+                actions = actions.child(
+                    reveal.wrap(Button::new(id).label(label).h(control_height).on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.start_brett_write(format, window, cx)
+                        }),
+                    )),
+                );
             }
         }
         if self.brett_receipt.is_some() && !busy {
             actions = actions.child(
-                Button::new("brett-receipt")
-                    .label("Export Brett receipt")
-                    .h(control_height)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .set_title("Export Brett writer receipt")
-                            .set_parent(window)
-                            .set_file_name("brett-write-receipt.json")
-                            .save_file()
-                            && let Some(receipt) = &this.brett_receipt
-                        {
-                            this.status = match core::export_brett_receipt(&path, receipt) {
-                                Ok(()) => "Brett receipt exported.".into(),
-                                Err(e) => format!("Receipt export failed: {e}"),
-                            };
-                            cx.notify();
-                        }
-                    })),
+                reveal.wrap(
+                    Button::new("brett-receipt")
+                        .label("Export Brett receipt")
+                        .h(control_height)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .set_title("Export Brett writer receipt")
+                                .set_parent(window)
+                                .set_file_name("brett-write-receipt.json")
+                                .save_file()
+                                && let Some(receipt) = &this.brett_receipt
+                            {
+                                this.status = match core::export_brett_receipt(&path, receipt) {
+                                    Ok(()) => "Brett receipt exported.".into(),
+                                    Err(e) => format!("Receipt export failed: {e}"),
+                                };
+                                cx.notify();
+                            }
+                        })),
+                ),
             );
         }
         if self.receipt.is_some() && !busy {
             actions = actions.child(
-                Button::new("receipt")
-                    .label("Export receipt")
-                    .h(control_height)
-                    .track_focus(&self.receipt_focus)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let path = rfd::FileDialog::new()
-                            .set_title("PlyBridge — Export receipt")
-                            .set_parent(window)
-                            .set_file_name("conversion-receipt.json")
-                            .save_file();
-                        this.receipt_focus.focus(window, cx);
-                        if let Some(path) = path
-                            && let Some(receipt) = &this.receipt
-                        {
-                            this.status = match core::export_receipt(&path, receipt) {
-                                Ok(()) => "Receipt exported.".into(),
-                                Err(e) => format!("Receipt export failed: {e}"),
-                            };
-                            cx.notify();
-                        }
-                    })),
+                reveal.wrap(
+                    Button::new("receipt")
+                        .label("Export receipt")
+                        .h(control_height)
+                        .track_focus(&self.receipt_focus)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let path = rfd::FileDialog::new()
+                                .set_title("PlyBridge — Export receipt")
+                                .set_parent(window)
+                                .set_file_name("conversion-receipt.json")
+                                .save_file();
+                            this.receipt_focus.focus(window, cx);
+                            if let Some(path) = path
+                                && let Some(receipt) = &this.receipt
+                            {
+                                this.status = match core::export_receipt(&path, receipt) {
+                                    Ok(()) => "Receipt exported.".into(),
+                                    Err(e) => format!("Receipt export failed: {e}"),
+                                };
+                                cx.notify();
+                            }
+                        })),
+                ),
             );
         }
         let border = cx.theme().border;
@@ -1268,7 +1308,7 @@ impl Render for Workspace {
                             .line_height(rems(1.6))
                             .font_semibold(),
                     )
-                    .child(source_button),
+                    .child(reveal.wrap(source_button)),
             )
             .child(Label::new(source_label).font_semibold())
             .child(Label::new(source_info));
@@ -1296,24 +1336,26 @@ impl Render for Workspace {
                 continue;
             }
             formats = formats.child(
-                Button::new(id)
-                    .label(label)
-                    .h(control_height)
-                    .selected(self.target == format)
-                    .toggled(self.target == format)
-                    .disabled(busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.target != format {
-                            this.target = format;
-                            this.destination = None;
-                            this.policy = core::Policy::Strict;
-                            this.cbtool = None;
-                            // The previous receipt/verification belongs to the old route.
-                            this.receipt = None;
-                            this.status = "Output format changed.".into();
-                            cx.notify();
-                        }
-                    })),
+                reveal.wrap(
+                    Button::new(id)
+                        .label(label)
+                        .h(control_height)
+                        .selected(self.target == format)
+                        .toggled(self.target == format)
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.target != format {
+                                this.target = format;
+                                this.destination = None;
+                                this.policy = core::Policy::Strict;
+                                this.cbtool = None;
+                                // The previous receipt/verification belongs to the old route.
+                                this.receipt = None;
+                                this.status = "Output format changed.".into();
+                                cx.notify();
+                            }
+                        })),
+                ),
             );
         }
         let mut destination_card = card()
@@ -1325,39 +1367,41 @@ impl Render for Workspace {
             )
             .child(formats)
             .child(
-                Button::new("destination")
-                    .label("Choose destination…")
-                    .h(control_height)
-                    .track_focus(&self.destination_focus)
-                    .disabled(busy)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let path = if this.target == core::Format::Scid4 {
-                            rfd::FileDialog::new()
-                                .set_title("PlyBridge — Choose a new SCID database folder name")
-                                .set_parent(window)
-                                .add_filter("New SCID folder", &["scid4"])
-                                .set_file_name("converted.scid4")
-                                .save_file()
-                        } else {
-                            let ext = this.target.extension();
-                            rfd::FileDialog::new()
-                                .set_title("PlyBridge — Choose destination")
-                                .set_parent(window)
-                                .add_filter(ext, &[ext])
-                                .set_file_name(format!("converted.{ext}"))
-                                .save_file()
-                        };
-                        this.destination_focus.focus(window, cx);
-                        if let Some(path) = path {
-                            this.destination = Some(path);
-                            this.receipt = None;
-                            this.status = match this.preflight() {
-                                Ok(_) => "Ready to convert.".into(),
-                                Err(e) => format!("Preflight: {e}"),
+                reveal.wrap(
+                    Button::new("destination")
+                        .label("Choose destination…")
+                        .h(control_height)
+                        .track_focus(&self.destination_focus)
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let path = if this.target == core::Format::Scid4 {
+                                rfd::FileDialog::new()
+                                    .set_title("PlyBridge — Choose a new SCID database folder name")
+                                    .set_parent(window)
+                                    .add_filter("New SCID folder", &["scid4"])
+                                    .set_file_name("converted.scid4")
+                                    .save_file()
+                            } else {
+                                let ext = this.target.extension();
+                                rfd::FileDialog::new()
+                                    .set_title("PlyBridge — Choose destination")
+                                    .set_parent(window)
+                                    .add_filter(ext, &[ext])
+                                    .set_file_name(format!("converted.{ext}"))
+                                    .save_file()
                             };
-                            cx.notify();
-                        }
-                    })),
+                            this.destination_focus.focus(window, cx);
+                            if let Some(path) = path {
+                                this.destination = Some(path);
+                                this.receipt = None;
+                                this.status = match this.preflight() {
+                                    Ok(_) => "Ready to convert.".into(),
+                                    Err(e) => format!("Preflight: {e}"),
+                                };
+                                cx.notify();
+                            }
+                        })),
+                ),
             )
             .child(Label::new(dest_label).font_semibold());
         if let Some(folder) = self
@@ -1377,17 +1421,17 @@ impl Render for Workspace {
             destination_card = destination_card
                 .child(Label::new(if self.cbtool.is_some() {"Driver: independent CBTool (verified PGN projection)"} else {"Driver: native CBVault"}))
                 .child(div().h_flex().flex_wrap().gap_2()
-                    .child(Button::new("native-conversion-driver").label("Use native CBVault").h(control_height).disabled(busy || self.cbtool.is_none()).on_click(cx.listener(|this,_,_,cx| {
+                    .child(reveal.wrap(Button::new("native-conversion-driver").label("Use native CBVault").h(control_height).disabled(busy || self.cbtool.is_none()).on_click(cx.listener(|this,_,_,cx| {
                         this.cbtool = None; this.receipt = None; this.status = "Native CBVault selected.".into(); cx.notify();
-                    })))
-                    .child(Button::new("cbtool-conversion-driver").label("Choose installed CBTool…").h(control_height).disabled(busy).on_click(cx.listener(|this,_,window,cx| {
+                    }))))
+                    .child(reveal.wrap(Button::new("cbtool-conversion-driver").label("Choose installed CBTool…").h(control_height).disabled(busy).on_click(cx.listener(|this,_,window,cx| {
                         if let Some(path) = rfd::FileDialog::new().set_title("Select trusted installed CBTool").set_parent(window).pick_file() {
                             this.cbtool = Some(path);
                             this.receipt = None;
                             this.status = "Independent CBTool selected. Authorize projection before starting.".into();
                             cx.notify();
                         }
-                    }))));
+                    })))));
         }
         destination_card = destination_card.child(Label::new(match self.policy {
             core::Policy::Strict => "Fidelity: Strict",
@@ -1397,40 +1441,42 @@ impl Render for Workspace {
         }));
         if can_loss {
             destination_card = destination_card.child(
-                Button::new("policy")
-                    .label(if self.policy == core::Policy::Strict {
-                        if self.target == core::Format::Scid4 {
-                            "Allow SCID format differences"
-                        } else if native_source {
-                            "Allow playable-game export"
-                        } else {
-                            "Allow PGN format differences"
-                        }
-                    } else {
-                        "Restore strict policy"
-                    })
-                    .h(control_height)
-                    .disabled(busy)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.policy = if this.policy == core::Policy::Strict {
-                            if this.target == core::Format::Scid4 {
-                                core::Policy::Scid4PortableProjection
-                            } else if this
-                                .inspection
-                                .as_ref()
-                                .is_some_and(|i| i.driver.format.native_source())
-                            {
-                                core::Policy::NativeProjection
+                reveal.wrap(
+                    Button::new("policy")
+                        .label(if self.policy == core::Policy::Strict {
+                            if self.target == core::Format::Scid4 {
+                                "Allow SCID format differences"
+                            } else if native_source {
+                                "Allow playable-game export"
                             } else {
-                                core::Policy::DropEntityIds
+                                "Allow PGN format differences"
                             }
                         } else {
-                            core::Policy::Strict
-                        };
-                        this.receipt = None;
-                        this.status = "Fidelity policy updated.".into();
-                        cx.notify();
-                    })),
+                            "Restore strict policy"
+                        })
+                        .h(control_height)
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.policy = if this.policy == core::Policy::Strict {
+                                if this.target == core::Format::Scid4 {
+                                    core::Policy::Scid4PortableProjection
+                                } else if this
+                                    .inspection
+                                    .as_ref()
+                                    .is_some_and(|i| i.driver.format.native_source())
+                                {
+                                    core::Policy::NativeProjection
+                                } else {
+                                    core::Policy::DropEntityIds
+                                }
+                            } else {
+                                core::Policy::Strict
+                            };
+                            this.receipt = None;
+                            this.status = "Fidelity policy updated.".into();
+                            cx.notify();
+                        })),
+                ),
             );
             if self.policy == core::Policy::Strict {
                 let explanation = if self.target == core::Format::Scid4 {
@@ -1505,26 +1551,30 @@ impl Render for Workspace {
             let height = px((46. + shown.min(8) as f32 * 38.) * scale);
             preview = preview.child(
                 div().h(height).w_full().child(
-                    DataTable::new(&self.table)
-                        .with_size(gpui_kit::component::Size::Size(px(38. * scale)))
-                        .accessibility_label("Source game preview")
-                        .stripe(true),
+                    reveal.wrap(
+                        DataTable::new(&self.table)
+                            .with_size(gpui_kit::component::Size::Size(px(38. * scale)))
+                            .accessibility_label("Source game preview")
+                            .stripe(true),
+                    ),
                 ),
             );
         }
         content = content.child(
-            Button::new("technical-details")
-                .label(if self.show_details {
-                    "Hide technical details"
-                } else {
-                    "Show technical details"
-                })
-                .h(control_height)
-                .aria_expanded(self.show_details)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_details = !this.show_details;
-                    cx.notify();
-                })),
+            reveal.wrap(
+                Button::new("technical-details")
+                    .label(if self.show_details {
+                        "Hide technical details"
+                    } else {
+                        "Show technical details"
+                    })
+                    .h(control_height)
+                    .aria_expanded(self.show_details)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_details = !this.show_details;
+                        cx.notify();
+                    })),
+            ),
         );
         if self.show_details {
             content = content.child(technical);
