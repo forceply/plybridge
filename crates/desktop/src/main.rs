@@ -19,12 +19,43 @@ mod focus_reveal;
 mod format_suite_ui;
 use format_suite_ui::{FormatSuiteUi, WorkspaceMode};
 mod presentation;
+use presentation::BadgeTone;
 mod preview_result;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+// GPUI Label paints the theme foreground explicitly rather than inheriting
+// Tag's foreground. Apply our semantic palette to both, preserving the
+// accessible Label, stable ID, shape, text and native theme/focus mechanics.
+fn semantic_badge(tone: BadgeTone, dark: bool, outline: bool, label: Label) -> Tag {
+    let (tag, label) = if let Some(palette) = presentation::badge_palette(tone, dark) {
+        let foreground = rgb(palette.foreground).into();
+        (
+            Tag::custom(
+                rgb(palette.background).into(),
+                foreground,
+                rgb(palette.border).into(),
+            ),
+            label.text_color(foreground),
+        )
+    } else {
+        (Tag::secondary(), label)
+    };
+    let tag = if outline { tag.outline() } else { tag };
+    tag.text_base().child(label)
+}
+
+fn benchmark_tone(status: core::BenchmarkStatus) -> BadgeTone {
+    match status {
+        core::BenchmarkStatus::Valid => BadgeTone::Success,
+        core::BenchmarkStatus::Scoped => BadgeTone::Warning,
+        core::BenchmarkStatus::Invalid => BadgeTone::Danger,
+        core::BenchmarkStatus::Unavailable => BadgeTone::Neutral,
+    }
+}
 
 #[derive(Default)]
 struct Games(Vec<core::Preview>, u32, u32);
@@ -1483,12 +1514,7 @@ impl Render for Workspace {
                     core::BenchmarkStatus::Invalid => "Invalid",
                     core::BenchmarkStatus::Unavailable => "Unavailable",
                 };
-                let tag = match c.status {
-                    core::BenchmarkStatus::Valid => Tag::success(),
-                    core::BenchmarkStatus::Scoped => Tag::warning(),
-                    core::BenchmarkStatus::Invalid => Tag::danger(),
-                    core::BenchmarkStatus::Unavailable => Tag::secondary(),
-                };
+                let tone = benchmark_tone(c.status);
                 let mut row = div()
                     .id(("query-benchmark-row", i))
                     .v_flex()
@@ -1509,10 +1535,12 @@ impl Render for Workspace {
                                     .id(("query-benchmark-case", i))
                                     .font_semibold(),
                             )
-                            .child(
-                                tag.text_base()
-                                    .child(Label::new(status).id(("query-benchmark-status", i))),
-                            ),
+                            .child(semantic_badge(
+                                tone,
+                                self.dark,
+                                false,
+                                Label::new(status).id(("query-benchmark-status", i)),
+                            )),
                     );
                 let count = c
                     .observed_count
@@ -2078,15 +2106,16 @@ impl Render for Workspace {
             core::Policy::NativeProjection => "Fidelity: Native playable projection",
             core::Policy::Scid4PortableProjection => "Fidelity: SCID portable projection",
         };
-        destination_card = destination_card.child(if self.policy == core::Policy::Strict {
-            Tag::secondary()
-                .text_base()
-                .child(Label::new(fidelity_text).id("fidelity-status"))
-        } else {
-            Tag::warning()
-                .text_base()
-                .child(Label::new(fidelity_text).id("fidelity-status"))
-        });
+        destination_card = destination_card.child(semantic_badge(
+            if self.policy == core::Policy::Strict {
+                BadgeTone::Neutral
+            } else {
+                BadgeTone::Warning
+            },
+            self.dark,
+            false,
+            Label::new(fidelity_text).id("fidelity-status"),
+        ));
         if self.policy != core::Policy::Strict {
             let caution = match self.policy {
                 core::Policy::DropEntityIds => {
@@ -2251,20 +2280,27 @@ impl Render for Workspace {
         {
             let verified = receipt.outcome == core::Outcome::Completed
                 && receipt.verification.as_ref().is_some_and(|v| v.equal);
-            let (tag, title) = if verified {
-                (Tag::success(), "Verified")
+            let (tone, title) = if verified {
+                (BadgeTone::Success, "Verified")
             } else if receipt.outcome == core::Outcome::Cancelled {
-                (Tag::secondary(), "Cancelled")
+                (BadgeTone::Neutral, "Cancelled")
             } else {
-                (Tag::danger(), "Not published")
+                (BadgeTone::Danger, "Not published")
             };
-            let mut outcome = div().h_flex().flex_wrap().gap_2().items_center().child(
-                tag.text_base().child(
-                    Label::new(title)
-                        .id("convert-result-status")
-                        .font_semibold(),
-                ),
-            );
+            let mut outcome =
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .items_center()
+                    .child(semantic_badge(
+                        tone,
+                        self.dark,
+                        false,
+                        Label::new(title)
+                            .id("convert-result-status")
+                            .font_semibold(),
+                    ));
             if let Some(loss) = presentation::loss_summary(
                 receipt.outcome == core::Outcome::Cancelled,
                 receipt.losses.fields,

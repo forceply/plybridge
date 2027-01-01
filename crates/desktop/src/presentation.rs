@@ -39,9 +39,84 @@ pub(crate) fn relative_read_time(time: f64, best: f64, multiline: bool) -> Strin
     }
 }
 
+/// App-owned semantic badge palette, independent of the toolkit's text
+/// inheritance. Labels set their own foreground, so both the tag and its
+/// label must explicitly use the same admitted palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BadgeTone {
+    Success,
+    Warning,
+    Danger,
+    Neutral,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BadgePalette {
+    pub background: u32,
+    pub foreground: u32,
+    pub border: u32,
+}
+
+pub(crate) fn badge_palette(tone: BadgeTone, dark: bool) -> Option<BadgePalette> {
+    use BadgeTone::*;
+    let (background, foreground, border) = match (tone, dark) {
+        (Success, false) => (0xe7f7ed, 0x14532d, 0x15803d),
+        (Warning, false) => (0xfff4ce, 0x684700, 0x946200),
+        (Danger, false) => (0xfeecec, 0x861d24, 0xb8323c),
+        (Success, true) => (0x123d2b, 0xa7f3d0, 0x34d399),
+        (Warning, true) => (0x392a0c, 0xfce7a0, 0xe3b341),
+        (Danger, true) => (0x412024, 0xffd1d1, 0xf87882),
+        (Neutral, _) => return None,
+    };
+    Some(BadgePalette {
+        background,
+        foreground,
+        border,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn luminance(color: u32) -> f64 {
+        let channel = |shift: u32| {
+            let value = ((color >> shift) & 0xff) as f64 / 255.;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+    fn contrast(a: u32, b: u32) -> f64 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+    #[test]
+    fn semantic_badges_have_aaa_text_and_visible_borders_in_both_themes() {
+        use BadgeTone::*;
+        for dark in [false, true] {
+            let surfaces = if dark {
+                [0x0a0a0a, 0x262626]
+            } else {
+                [0xffffff, 0xf5f5f5]
+            };
+            for tone in [Success, Warning, Danger] {
+                let p = badge_palette(tone, dark).unwrap();
+                assert!(contrast(p.foreground, p.background) >= 7.0);
+                assert!(contrast(p.border, p.background) >= 3.0);
+                for surface in surfaces {
+                    assert!(contrast(p.foreground, surface) >= 7.0);
+                    assert!(contrast(p.border, surface) >= 3.0);
+                }
+            }
+        }
+        // The actual pre-fix Mac dark screenshot sampled #FBFBFB over #00DE9B.
+        assert!(contrast(0xfbfbfb, 0x00de9b) < 2.0);
+        assert!(badge_palette(Neutral, false).is_none());
+        assert!(badge_palette(Neutral, true).is_none());
+    }
     #[test]
     fn singular_and_plural_counts() {
         assert_eq!(records(0), "0 records");

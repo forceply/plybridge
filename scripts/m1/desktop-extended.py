@@ -524,6 +524,69 @@ def assert_visible_toolbar_icons(name, appearance):
     checks.setdefault("toolbar_visible_ink", []).append({"screenshot":name, "buttons":observed})
 
 
+def assert_filled_success_badge(name, dark, scale):
+    # Actual paint check: the locked toolkit Label overrides a Tag's text
+    # color, so testing palette arithmetic alone missed white-on-green text.
+    # Find the exact visible status label, inspect its client-coordinate
+    # pixels, and require both the admitted fill and glyph foreground.
+    expected_bg = (0x12, 0x3d, 0x2b) if dark else (0xe7, 0xf7, 0xed)
+    expected_fg = (0xa7, 0xf3, 0xd0) if dark else (0x14, 0x53, 0x2d)
+    width, height = window_size()
+    def visible():
+        data, accessibles = at.tree(app)
+        for item, node in zip(data, accessibles):
+            if item["role"] != "label" or item["name"] != "Verified":
+                continue
+            component = node.get_component_iface()
+            if component is None:
+                continue
+            r = component.get_extents(at.Atspi.CoordType.WINDOW)
+            box = {"name": item["name"], "role": item["role"], "x": r.x,
+                   "y": r.y, "width": r.width, "height": r.height}
+            if in_viewport(box, width, height, 16):
+                return box
+        return None
+    # This contrast check is not a focus-reveal test. Native manual scrolling
+    # is appropriate to bring an informational result label into view at 200%.
+    box = visible()
+    for _ in range(30):
+        if box is not None:
+            break
+        xdo("mousemove", "--window", main_window, 5, height//2)
+        xdo("click", "--repeat", 2, 5)
+        time.sleep(.12)
+        box = visible()
+    assert box is not None, "Verified result label not visible for actual contrast check"
+    def close(a,b):
+        return max(abs(x-y) for x,y in zip(a,b)) <= 4
+    def luminance(rgb):
+        s = [v/255 for v in rgb]
+        linear = [v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in s]
+        return sum(a*b for a,b in zip(linear, (.2126,.7152,.0722)))
+    def painted():
+        screenshot(name)
+        with Image.open(out / name) as frame:
+            if frame.size != (width,height):
+                return None
+            x,y,w,h = (box[k] for k in ("x","y","width","height"))
+            pixels = list(frame.convert("RGB").crop((x,y,x+w,y+h)).getdata())
+        bg = [p for p in pixels if close(p,expected_bg)]
+        fg = [p for p in pixels if close(p,expected_fg)]
+        if len(bg) < 16 or len(fg) < 8:
+            return None
+        # Use actual sampled colors, not just the source's declared values.
+        bg_color = max(set(bg), key=bg.count)
+        fg_color = max(set(fg), key=fg.count)
+        a,b = sorted((luminance(bg_color),luminance(fg_color)))
+        ratio = (b+.05)/(a+.05)
+        assert ratio >= 4.5, f"Rendered semantic badge contrast {ratio:.2f}:1"
+        return {"screenshot":name,"dark":dark,"scale":scale,"bounds":box,
+                "background":bg_color,"foreground":fg_color,"background_pixels":len(bg),
+                "foreground_pixels":len(fg),"ratio":ratio}
+    observed = wait(painted, f"Semantic badge pixels missing in {name}", 6)
+    checks.setdefault("semantic_badge_contrast", []).append(observed)
+
+
 def verify(a, b):
     result = json.loads(subprocess.check_output([str(cli), "--json", "verify", str(a), str(b)], text=True))
     assert result["equal"], result
@@ -718,6 +781,20 @@ try:
         assert {p.name for p in si4.iterdir()} == {"database.si4", "database.sg4", "database.sn4"}
         checks["keyboard_scid4_folder"] = verify(si4_source, si4)
         screenshot("desktop-scid4.png")
+        assert_filled_success_badge("desktop-success-light100.png", False, 100)
+        press("Dark appearance")
+        wait(lambda: has("Light appearance"), "Dark badge theme missing")
+        assert_filled_success_badge("desktop-success-dark100.png", True, 100)
+        for percent in (125, 150, 175, 200):
+            press("Larger text")
+            wait(lambda: has(f"Text size {percent}%"), "Badge scale not enlarged")
+        assert_filled_success_badge("desktop-success-dark200.png", True, 200)
+        press("Light appearance")
+        wait(lambda: has("Dark appearance"), "Light badge theme missing")
+        assert_filled_success_badge("desktop-success-light200.png", False, 200)
+        for percent in (175, 150, 125, 100):
+            press("Smaller text")
+            wait(lambda: has(f"Text size {percent}%"), "Badge scale not restored")
         press("Benchmark queries")
         wait(lambda: has("Query benchmark complete: 6 of 6 workloads verified"), "Representative query benchmark failed", 45)
         wait(lambda: has("Representative query benchmark"), "Query-only results panel missing")

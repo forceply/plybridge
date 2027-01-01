@@ -717,40 +717,36 @@ impl Workspace {
                             .id("suite-corpus-scope"),
                         ),
                     )
-                    .child(
-                        (if report.source_unchanged {
-                            Tag::success()
+                    .child(semantic_badge(
+                        if report.source_unchanged {
+                            BadgeTone::Success
                         } else {
-                            Tag::danger()
-                        })
-                        .outline()
-                        .text_base()
-                        .child(
-                            Label::new(if report.source_unchanged {
-                                "Source unchanged."
-                            } else {
-                                "Source changed — results are not ranked."
-                            })
-                            .id("suite-corpus-integrity"),
-                        ),
-                    )
-                    .child(
-                        (if report.scratch_cleaned {
-                            Tag::success()
+                            BadgeTone::Danger
+                        },
+                        self.dark,
+                        true,
+                        Label::new(if report.source_unchanged {
+                            "Source unchanged."
                         } else {
-                            Tag::danger()
+                            "Source changed — results are not ranked."
                         })
-                        .outline()
-                        .text_base()
-                        .child(
-                            Label::new(if report.scratch_cleaned {
-                                "Temporary benchmark files removed."
-                            } else {
-                                "Scratch cleanup incomplete — results are not ranked."
-                            })
-                            .id("suite-scratch-integrity"),
-                        ),
-                    ),
+                        .id("suite-corpus-integrity"),
+                    ))
+                    .child(semantic_badge(
+                        if report.scratch_cleaned {
+                            BadgeTone::Success
+                        } else {
+                            BadgeTone::Danger
+                        },
+                        self.dark,
+                        true,
+                        Label::new(if report.scratch_cleaned {
+                            "Temporary benchmark files removed."
+                        } else {
+                            "Scratch cleanup incomplete — results are not ranked."
+                        })
+                        .id("suite-scratch-integrity"),
+                    )),
             );
         if let Some(warning) = &report.scratch_cleanup_warning {
             result = result.child(Label::new(warning.clone()).id("suite-scratch-warning"));
@@ -797,18 +793,10 @@ impl Workspace {
             .min_w_0()
             .whitespace_normal()
             .id(("suite-summary-format", index));
-            let format = (match lane.status {
-                core::BenchmarkStatus::Valid => Tag::success(),
-                core::BenchmarkStatus::Invalid => Tag::danger(),
-                core::BenchmarkStatus::Scoped => Tag::warning(),
-                core::BenchmarkStatus::Unavailable => Tag::secondary(),
-            })
-            .outline()
-            .text_base()
-            .self_start()
-            .max_w(relative(1.))
-            .min_w_0()
-            .child(format);
+            let format = semantic_badge(benchmark_tone(lane.status), self.dark, true, format)
+                .self_start()
+                .max_w(relative(1.))
+                .min_w_0();
             let storage = Label::new(if wide_summary {
                 bytes(lane.storage_bytes)
             } else {
