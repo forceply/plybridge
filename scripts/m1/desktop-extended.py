@@ -630,8 +630,8 @@ try:
         press("Compare formats")
         wait(lambda: has("Compare database formats"), "Dedicated format comparison workspace missing")
         assert selected_format("Compare formats")
-        assert_unique_format_labels(("Compare database formats", "1. Source PGN", "2. Formats",
-                                     "3. Scale and resources", "PGN baseline · always included"))
+        assert_unique_format_labels(("Compare database formats", "Source PGN", "Formats",
+                                     "Scale and resources", "PGN baseline · always included"))
         assert disabled_button("Start format benchmark"), "Benchmark enabled without source"
         assert not has("Choose destination…"), "Conversion controls leaked into comparison workspace"
         screenshot("desktop-format-suite-welcome.png")
@@ -662,7 +662,7 @@ try:
         assert_unique_format_labels((f"Scratch: {suite_scratch}",))
         press("Resource options")
         wait(lambda: has("1 run"), "Resource options missing")
-        assert_unique_format_labels(("1. Source PGN", "2. Formats", "3. Scale and resources",
+        assert_unique_format_labels(("Source PGN", "Formats", "Scale and resources",
                                      "Maximum scratch space (not preallocated)", "Repeated measured read and query runs"))
         press("1 run")
         wait(lambda: has("2 GiB scratch limit · 1 run"), "Run selection not applied")
@@ -680,6 +680,8 @@ try:
         wait(lambda: has("Same corpus: 2 games") and has("PGN — Verified") and has("PlyByte — Verified"), "Same-corpus verified comparison evidence missing")
         assert has("Source unchanged.") and has("Temporary benchmark files removed.")
         assert has("Format comparison summary")
+        assert not has("Scale and resources") and not has("Start format benchmark"), "Setup leaked into completed results workspace"
+        assert has("Change settings") and has("Run again"), "No direct results-to-setup or rerun action"
         assert_unique_format_labels(("Format comparison results", "Format comparison summary",
                                      "PGN — Verified", "PlyByte — Verified"))
         assert has("Storage:") and has("Full read — Verified") and has("Queries — independently timed; not ranked")
