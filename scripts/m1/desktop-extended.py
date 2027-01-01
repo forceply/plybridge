@@ -126,6 +126,70 @@ def assert_focus_visible(name, min_height):
     raise AssertionError(f"Focused control not fully visible: {name}, rect={last}, viewport={width}×{height}")
 
 
+def assert_preview_focus(ordinal=None, scale=100):
+    # GPUI intentionally exposes the selected row as the accessibility
+    # active descendant while the underlying table FocusHandle stays focused.
+    # Accept that exact focused, selected descendant (not selection alone or
+    # arbitrary focus), and independently require the viewport/table geometry.
+    width, height = window_size()
+    def rect(item, node):
+        component = node.get_component_iface()
+        if component is None:
+            return None
+        r = component.get_extents(at.Atspi.CoordType.WINDOW)
+        return {"name": item["name"], "role": item["role"],
+                "x": r.x, "y": r.y, "width": r.width, "height": r.height}
+    def under_preview(node):
+        for _ in range(12):
+            node = node.get_parent()
+            if node is None:
+                return False
+            if node.get_role_name() == "table" and node.get_name() == "Source game preview":
+                return True
+        return False
+    def observed():
+        data, accessible = at.tree(app)
+        tables = [(item, node) for item, node in zip(data, accessible)
+                  if item["role"] == "table" and item["name"] == "Source game preview"]
+        if len(tables) != 1:
+            return None
+        table, table_node = tables[0]
+        table_rect = rect(table, table_node)
+        if not in_viewport(table_rect, width, height, 16):
+            return None
+        selected = [(item, node) for item, node in zip(data, accessible)
+                    if item["role"] == "table row" and item["selected"] and under_preview(node)]
+        if ordinal is None:
+            if not table["focused"] or selected:
+                return None
+            focused_name = table["name"]
+            row_rect = None
+        else:
+            prefix = f"{ordinal}, Synthetic White {ordinal:02}, Synthetic Black {ordinal:02}, "
+            if len(selected) != 1 or not selected[0][0]["name"].startswith(prefix):
+                return None
+            row, row_node = selected[0]
+            # The actual selected row can be the focused AX active descendant
+            # even though it is not a separate keyboard focus stop.
+            if not row["focused"]:
+                return None
+            focused_name = row["name"]
+            row_rect = rect(row, row_node)
+            # The grid alone may scroll horizontally; the whole selected row
+            # must remain vertically visible, with a nonempty horizontal
+            # intersection. Do not require offscreen full-width columns.
+            if (not row_rect or row_rect["height"] < int(scale * .38) - 4
+                or row_rect["y"] < table_rect["y"] - 2
+                or row_rect["y"] + row_rect["height"] > table_rect["y"] + table_rect["height"] + 2
+                or row_rect["x"] + row_rect["width"] <= table_rect["x"]
+                or row_rect["x"] >= table_rect["x"] + table_rect["width"]):
+                return None
+        return {"ordinal": ordinal, "scale": scale, "window": [width, height],
+                "focused_accessible": focused_name, "table": table_rect, "row": row_rect}
+    evidence = wait(observed, f"Preview focus/selected row geometry failed for row {ordinal} at {scale}%", 5)
+    checks.setdefault("preview_selection_focus_geometry", []).append(evidence)
+
+
 def assert_unique_format_labels(names):
     # Actual accessible labels, not just substring presence. A GPUI call-site
     # collision can panic in debug or silently omit a heading in release.
@@ -600,16 +664,15 @@ try:
         key("Down")
         wait(lambda: has("Synthetic White 01 — Synthetic Black 01"), "Full selected player names missing")
         wait(lambda: any(n["role"] == "label" and n["name"] == "Training round 01 — long event name for complete preview metadata" for n in nodes()), "Full selected event label missing")
-        assert "Source game preview" in focused(), "Selected game details moved keyboard focus"
-        assert_focus_visible("Source game preview", 16)
+        assert_preview_focus(1)
         screenshot("desktop-preview-selected.png")
         key("Down")
         wait(lambda: has("Synthetic White 02 — Synthetic Black 02"), "Selected preview did not track next row")
         assert not has("Synthetic White 01 — Synthetic Black 01")
-        assert_focus_visible("Source game preview", 16)
+        assert_preview_focus(2)
         key("Escape")
         wait(lambda: not has("Synthetic White 02 — Synthetic Black 02"), "Clearing preview selection left stale details")
-        assert_focus_visible("Source game preview", 16)
+        assert_preview_focus()
         # Check the same actual selection after a user-requested narrow and
         # enlarged-text reflow, not only at default size. Keep the table
         # itself in view as its surrounding details appear and disappear.
@@ -621,14 +684,14 @@ try:
         navigate("Source game preview")
         key("Down")
         wait(lambda: has("Synthetic White 01 — Synthetic Black 01"), "Enlarged/narrow selected preview missing")
-        assert_focus_visible("Source game preview", 16)
+        assert_preview_focus(1, 200)
         screenshot("desktop-preview-selected-narrow-200.png")
         key("Down")
         wait(lambda: has("Synthetic White 02 — Synthetic Black 02"), "Enlarged selected preview did not advance")
-        assert_focus_visible("Source game preview", 16)
+        assert_preview_focus(2, 200)
         key("Escape")
         wait(lambda: not has("Synthetic White 02 — Synthetic Black 02"), "Enlarged selection did not clear")
-        assert_focus_visible("Source game preview", 16)
+        assert_preview_focus(scale=200)
         for percent in (175, 150, 125, 100):
             press("Smaller text")
             wait(lambda: has(f"Text size {percent}%"), f"Preview text size {percent}% did not restore")
@@ -983,7 +1046,7 @@ except Exception as exc:
     report["error"] = str(exc)
     if proc and proc.poll() is None:
         try:
-            report["accessible_nodes_at_failure"] = [{"role": n["role"], "name": n["name"], "text": n["text"], "enabled": n["enabled"], "sensitive": n["sensitive"], "checked": n["checked"], "pressed": n["pressed"], "selected": n["selected"]} for n in nodes()]
+            report["accessible_nodes_at_failure"] = [{"role": n["role"], "name": n["name"], "text": n["text"], "enabled": n["enabled"], "sensitive": n["sensitive"], "checked": n["checked"], "pressed": n["pressed"], "selected": n["selected"], "focused": n["focused"], "focusable": n["focusable"]} for n in nodes()]
         except Exception:
             pass
     if proc and proc.poll() is None:
