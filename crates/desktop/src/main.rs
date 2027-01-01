@@ -1970,11 +1970,50 @@ impl Render for Workspace {
     }
 }
 fn main() {
-    gpui_kit::application().run(|cx| {
-        gpui_kit::init(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| Workspace::new(window, cx))
-        })
-        .expect("open window");
-    });
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| Workspace::new(window, cx))
+            })
+            .expect("open window");
+        });
+}
+
+#[cfg(test)]
+mod native_icon_assets_tests {
+    use gpui_kit::{
+        AssetSource,
+        assets::{Assets, IconName},
+    };
+
+    #[test]
+    fn installed_native_asset_source_contains_every_workspace_icon() {
+        for icon in [
+            IconName::Check,
+            IconName::FileText,
+            IconName::FolderOpen,
+            IconName::Info,
+            IconName::Minus,
+            IconName::Moon,
+            IconName::Play,
+            IconName::Plus,
+            IconName::RefreshCw,
+            IconName::Settings2,
+            IconName::Square,
+            IconName::Sun,
+            IconName::TriangleAlert,
+        ] {
+            let path = icon.path();
+            let bytes = Assets
+                .load(path.as_ref())
+                .expect("icon asset lookup")
+                .unwrap_or_else(|| panic!("Missing native workspace icon: {path}"));
+            assert!(
+                std::str::from_utf8(bytes.as_ref()).is_ok_and(|svg| svg.contains("<svg")),
+                "Invalid native SVG icon: {path}"
+            );
+        }
+    }
 }
