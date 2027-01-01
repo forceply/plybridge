@@ -1,5 +1,5 @@
 - [x] Identify actual native and hosted visual defects, review official visual references, define product scope.
-- [ ] Qualify prior format comparison candidate's actual native folder selection and preserve its immutable checkpoint.
+- [x] Qualify prior format comparison candidate's actual native folder selection and preserve its immutable checkpoint (69211d5; actual extended Linux 53095159206 passed all 29 checks including source identity, folder selection, 100/200% summary geometry and keyboard focus). Native Windows ARM scratch-monitor failure is tracked separately; this is not a full release acceptance.
 - [ ] Audit locked GPUI component semantics, produce coherent responsive shell, real semantic toolbar/segmented modes and source-first empty state.
 - [ ] Implement inspected source data workspace, adaptive output inspector, route/running/result states, concise contextual warnings and evidence.
 - [ ] Implement comparison entry/resources/result grid/details in same shell; preserve exact core semantics and explicit fidelity/profile scope.
