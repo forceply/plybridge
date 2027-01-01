@@ -342,11 +342,20 @@ impl Workspace {
                     )
                     .child(source_button),
             )
-            .child(
-                Label::new("Same games in every format. Source stays unchanged.")
-                    .id("suite-source-scope"),
-            );
-        let mut formats = div().v_flex().gap_2();
+            .when(self.suite.report.is_none(), |card| {
+                card.child(
+                    Label::new("Same games in every format. Source stays unchanged.")
+                        .id("suite-source-scope"),
+                )
+            });
+        // At ordinary widths two format tiles per row avoid four giant blank
+        // buttons. At enlarged/narrow widths stack without shrinking the text.
+        let two_tiles = window.viewport_size().width >= px(740. * scale);
+        let mut formats = if two_tiles {
+            div().h_flex().flex_wrap().gap_2()
+        } else {
+            div().v_flex().gap_2()
+        };
         for (format, id, label) in [
             (core::Format::PlyByte, "suite-plybyte", "Compare PlyByte"),
             (core::Format::Scid4, "suite-scid", "Compare SCID4"),
@@ -376,8 +385,8 @@ impl Workspace {
                             IconName::Square
                         })
                         .h(h)
-                        .w_full()
-                        .justify_start()
+                        .w(relative(if two_tiles { 0.48 } else { 1.0 }))
+                        .text_base()
                         .selected(chosen)
                         .toggled(chosen)
                         .disabled(busy)
@@ -626,13 +635,15 @@ impl Workspace {
             .id("suite-workspace")
             .v_flex()
             .gap_3()
-            .child(
-                Label::new("Compare database formats")
-                    .id("suite-page-heading")
-                    .text_2xl()
-                    .line_height(rems(1.8))
-                    .font_semibold(),
-            )
+            .when(self.suite.report.is_none(), |content| {
+                content.child(
+                    Label::new("Compare database formats")
+                        .id("suite-page-heading")
+                        .text_2xl()
+                        .line_height(rems(1.8))
+                        .font_semibold(),
+                )
+            })
             .child(source_card);
         if let Some(report) = &self.suite.report {
             content = content.child(self.render_format_report(report, window, cx));
@@ -680,7 +691,7 @@ impl Workspace {
                     ))
                     .child(LiveRegion::new(
                         "format-suite-status",
-                        self.suite_status.clone(),
+                        "Format comparison complete",
                     )),
             )
             .child(
@@ -792,6 +803,7 @@ impl Workspace {
             })
             .outline()
             .text_base()
+            .self_start()
             .child(format);
             let storage = Label::new(if wide_summary {
                 bytes(lane.storage_bytes)
