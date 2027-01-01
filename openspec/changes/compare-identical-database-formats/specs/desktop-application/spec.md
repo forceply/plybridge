@@ -1,13 +1,21 @@
 ## ADDED Requirements
 
-### Requirement: Prominent accessible format comparison mode
-The desktop application SHALL present Compare formats as a first-class peer of Convert, using the same accessible visual system, with a concise source, scale, format and scratch selection path and dominant benchmark action.
+### Requirement: Dedicated same-corpus format comparison
+The desktop SHALL expose a first-class, equally prominent an accessible comparison mode alongside Convert, using the shared verified format-suite core without altering the conversion route.
 
-#### Scenario: Run a format comparison
-- **WHEN** the user chooses a supported source and valid bounded configuration in Compare formats
-- **THEN** show clear enabled action, cancellable asynchronous progress, actual selected corpus count and per-format results grouped by storage, build/preparation, full read and query work
-- **AND** label unavailable or invalid entries rather than omit them, with precise reason in an accessible detail disclosure; highlight a measured advantage only when equal-work verification admits it.
+#### Scenario: Independent workflow and explicit controls
+- **WHEN** the user selects Compare formats
+- **THEN** the workspace SHALL offer an authored PGN source, mandatory PGN baseline and alternative format choices, record cap, scratch limit and location, and repeated runs
+- **AND** it SHALL prevent execution without a source and alternative, or when larger scale requires a missing explicit scratch folder
+- **AND** an active run SHALL expose cancellation and progress without switching modes, while completed mode switches retain each mode's own state
 
-#### Scenario: Large text and assistive navigation
-- **WHEN** the user navigates the benchmark mode with keyboard or enlarged text
-- **THEN** all controls and reported verification states SHALL have meaningful accessible names and stable focus, actual focused bounds SHALL be visible without horizontal clipping at the supported responsive widths, and switching modes SHALL preserve clear context without disrupting an active job.
+#### Scenario: Honest verified results
+- **WHEN** a format suite finishes
+- **THEN** the result SHALL present actual selected game count, source unchanged status and per-format storage, preparation, full-read and available query timings with explicit verification scope and failures
+- **AND** no invalid, scoped, unavailable or unmatched observation SHALL be silently omitted or ranked as an exact speed win
+- **AND** independently timed query observations SHALL NOT be promoted to relative performance claims
+
+#### Scenario: Accessible review
+- **WHEN** the desktop is qualified at enlarged text
+- **THEN** real keyboard navigation, responsive 200% reflow and native file/folder dialogs SHALL exercise a two-format synthetic comparison and actual result controls with full focused-control viewport containment
+- **AND** the observed source SHALL remain unchanged, temporary outputs removed, and the existing Convert workflow preserved

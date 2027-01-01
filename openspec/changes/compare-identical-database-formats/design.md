@@ -24,6 +24,16 @@ Use a new owned temporary directory under selected scratch volume, no overwrite 
 
 Top-level Convert and Compare formats modes are peers, consistent tab semantics, large concise actions. Compare formats selects source, scale, supported formats and scratch budget/volume; default bounded presets, one Start benchmark action, cancellable status. Result context shows same actual corpus count, scope, exact verified lanes and meaningful units. Compact rows/cards per format, sectioned Storage / Build & prepare / Full read / Queries, best verified per operation highlighted only from admitted parity evidence. Details disclosure includes complete raw trials, correctness hashes, precise unsupported or projection reasons and local receipt export. No giant marketing prose or claim that all formats can support every lane. Maintain 200% reflow, actual keyboard focus reveal and screen-reader labels. CLI supports the same configuration, machine-readable receipt and meaningful non-success on invalid/cancelled qualification; no output replaces an existing file.
 
+## Desktop interaction details
+
+## Design
+
+Reuse the existing native GPUI Kit workspace header, toggle accessibility, focus reveal, dialog and mailbox infrastructure. A dedicated format suite state is independent of the conversion route; mode changes are disabled during an in-flight operation so cancel and progress belong to one visible owner. The separate source chooser accepts PGN and the authoritative worker validates its strict authored source. At least one alternate format joins the mandatory baseline. Native lanes are defaults; Brett helper admission remains optional and explicitly reported if unavailable. Format and resource changes invalidate the old report.
+
+At most 10 million records, runs 1/3/5, scratch limits 1/2/8/32/64 GiB; 100K has a small system-temp default and larger requests require an explicit directory. The core retains independent resource validation, strict canonical readback and failure semantics. Settings are flexible, not a promise of admissibility. No preview or result persists after source changes. Report cards stack at low width or large text; buttons and focus targets scale consistently with Convert. Actual count and strict status precede metrics. Verified exact full-read medians share comparable corpus; independent query timings are shown but not ranked. Invalid, limited scope, unavailable and unmeasured are visible rather than treated as slow or fast.
+
+A real X11/AT-SPI test enters the mode from Convert, exercises disabled states, chooses source and scratch via native dialogs, compares PGN/PlyByte on a tiny authored corpus, verifies source unchanged and scratch emptied, checks 200% keyboard geometry and returns to preserved Convert state. Cross-platform native package review remains separately required.
+
 ## Qualification ladder
 
 1. Tiny positive/negative deterministic fixtures: equal count/different moves or sequence membership rejected, star score mismatch disclosed, annotations unsupported by Brett never falsely ranked, cancellation/space/symlink/collision cleanup, repeat direct benchmark and actual desktop keyboard path.
