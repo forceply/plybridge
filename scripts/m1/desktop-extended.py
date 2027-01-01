@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from PIL import Image
 
 spec = importlib.util.spec_from_file_location("lab_atspi", "scripts/linux/atspi-smoke.py")
 at = importlib.util.module_from_spec(spec)
@@ -378,6 +379,53 @@ def screenshot(name):
     raise AssertionError(f"No nonblank rendered screenshot: {name}")
 
 
+def assert_visible_toolbar_icons(name, appearance):
+    """Semantic buttons alone are insufficient: verify actual visible glyph ink.
+
+    Use exact live AT-SPI client bounds and the middle half of each button,
+    excluding its border/focus ring. This detects the real blank asset-source
+    regression even when the entire nonblank window and keyboard tests pass.
+    """
+    expected = ("Smaller text", "Larger text", appearance)
+
+    def painted():
+        data, accessibles = at.tree(app)
+        width, height = window_size()
+        bounds = {}
+        for item, node in zip(data, accessibles):
+            if item["name"] not in expected or item["role"] != "push button":
+                continue
+            component = node.get_component_iface()
+            if component is None:
+                continue
+            rect = component.get_extents(at.Atspi.CoordType.WINDOW)
+            value = {"name": item["name"], "role": item["role"], "x": rect.x,
+                     "y": rect.y, "width": rect.width, "height": rect.height}
+            if in_viewport(value, width, height, 40):
+                bounds[item["name"]] = value
+        if len(bounds) != len(expected):
+            return None
+        screenshot(name)
+        measures = {}
+        with Image.open(out / name) as frame:
+            if frame.size != (width, height):
+                return None
+            for button, rect in bounds.items():
+                x, y, w, h = (rect[k] for k in ("x", "y", "width", "height"))
+                crop = frame.crop((x+w//4, y+h//4, x+3*w//4, y+3*h//4)).convert("L")
+                pixels = sorted(crop.getdata())
+                background = pixels[len(pixels)//2]
+                ink = sum(abs(value-background) >= 45 for value in pixels)
+                minimum = max(8, round(w*h*.004))
+                measures[button] = {**rect, "contrast_pixels": ink, "minimum": minimum}
+                if ink < minimum:
+                    return None
+        return measures
+
+    observed = wait(painted, f"Blank or insufficiently visible toolbar icon in {name}", 6)
+    checks.setdefault("toolbar_visible_ink", []).append({"screenshot":name, "buttons":observed})
+
+
 def verify(a, b):
     result = json.loads(subprocess.check_output([str(cli), "--json", "verify", str(a), str(b)], text=True))
     assert result["equal"], result
@@ -404,7 +452,7 @@ try:
         wait(lambda: has("Open source…") and has("Convert chess databases") and has("Files stay on your device."), "Initial source-first workspace missing")
         assert not has("Choose destination…") and not has("Start conversion") and not has("Source game preview"), "Inactive conversion controls in welcome state"
         checks["empty_source_first"] = True
-        screenshot("desktop-welcome.png")
+        assert_visible_toolbar_icons("desktop-welcome.png", "Dark appearance")
         baseline_windows = set(windows(".*"))
         # A real open dialog is cancelled, then reopened using keyboard traversal.
         press("Open source…")
@@ -534,12 +582,12 @@ try:
         if has("Dark appearance"):
             press("Dark appearance")
         wait(lambda: has("Light appearance"), "Dark appearance state missing")
-        screenshot("desktop-dark.png")
+        assert_visible_toolbar_icons("desktop-dark.png", "Light appearance")
         checks["dark_appearance"] = True
         for percent in (125, 150, 175, 200):
             press("Larger text")
             wait(lambda: has(f"Text size {percent}%"), f"No {percent}% text state")
-        screenshot("desktop-dark-200.png")
+        assert_visible_toolbar_icons("desktop-dark-200.png", "Light appearance")
         # Require *visual viewport containment*, not semantic focus alone.
         # At 200% every normal route button is at least 88 logical pixels high
         # and wide; tolerate four pixels of borders/rounding.
