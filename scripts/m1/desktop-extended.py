@@ -183,7 +183,129 @@ def press(name):
     key("Return")
 
 
-def dialog(title, path=None):
+def native_chooser_tree(win):
+    """Find the actual mapped GTK/portal chooser in this private AT-SPI bus."""
+    title = xdo("getwindowname", win)
+    candidates = []
+    try:
+        pid_app = at.app_for_pid(int(xdo("getwindowpid", win)))
+        if pid_app is not None:
+            candidates.append(pid_app)
+    except (subprocess.CalledProcessError, ValueError):
+        pass
+    desktop = at.Atspi.get_desktop(0)
+    for index in range(min(desktop.get_child_count(), 30)):
+        candidate = desktop.get_child_at_index(index)
+        if candidate is not None and candidate not in candidates:
+            candidates.append(candidate)
+    for candidate in candidates:
+        data, accessibles = at.tree(candidate)
+        for item, node in zip(data, accessibles):
+            if (item["name"] == title and item["showing"]
+                    and item["role"] in ("dialog", "file chooser", "frame", "window")):
+                return at.tree(node)
+    return None
+
+
+def native_named_control(win, name, roles):
+    tree = native_chooser_tree(win)
+    if tree is None:
+        return None
+    data, accessibles = tree
+    geometry = dict(line.split("=", 1) for line in
+                    xdo("getwindowgeometry", "--shell", win).splitlines() if "=" in line)
+    width, height = int(geometry["WIDTH"]), int(geometry["HEIGHT"])
+    for item, node in zip(data, accessibles):
+        if (item["name"] != name and item["text"] != name) or item["role"] not in roles or not item["showing"]:
+            continue
+        component = node.get_component_iface()
+        if component is None:
+            continue
+        # Use the actual GTK accessibility component's window-relative bounds
+        # rather than fixed coordinates or a simulated chooser.
+        rect = component.get_extents(at.Atspi.CoordType.WINDOW)
+        if (rect.width > 0 and rect.height > 0 and rect.x >= 0 and rect.y >= 0
+                and rect.x + rect.width <= width + 2 and rect.y + rect.height <= height + 2):
+            return item, node, rect
+    return None
+
+
+def click_native_control(win, control, count=1):
+    _, _, rect = control
+    xdo("mousemove", "--window", win, rect.x + rect.width // 2, rect.y + rect.height // 2)
+    xdo("click", "--repeat", count, "--delay", 90, 1)
+
+
+def selected_native_row(win, name, roles):
+    control = native_named_control(win, name, roles)
+    if control is None:
+        return None
+    item, node, _ = control
+    if item["selected"]:
+        return control
+    # GTK may expose selection on a table-row ancestor instead of its cell.
+    for _ in range(4):
+        node = node.get_parent()
+        if node is None:
+            break
+        role = node.get_role_name()
+        if (role in ("table row", "table cell", "list item", "tree item")
+                and node.get_state_set().contains(at.Atspi.StateType.SELECTED)):
+            return control
+        # A GTK tree table can expose its selected row through Selection
+        # instead of setting SELECTED on the name cell. Verify the actual
+        # selected accessible (or one of its descendants), not merely a
+        # newly enabled Select button.
+        if role in ("table", "tree table", "list", "tree"):
+            selection = node.get_selection_iface()
+            if selection:
+                for index in range(min(selection.get_n_selected_children(), 20)):
+                    selected = selection.get_selected_child(index)
+                    if selected is not None:
+                        data, _ = at.tree(selected)
+                        if any(item["role"] in roles and (item["name"] == name or item["text"] == name)
+                               for item in data):
+                            return control
+            break
+    return None
+
+
+def choose_native_folder(win, path):
+    """Select the actual directory row, not an uncommitted location entry."""
+    rows = ("table cell", "table row", "list item", "tree item", "icon")
+    tree = wait(lambda: native_chooser_tree(win), "No accessible native folder chooser")
+    checks["folder_chooser_initial_tree"] = tree[0][:150]
+    # GTK's Select Folder dialog can start on Recent; its path entry appends
+    # a slash while leaving Select disabled. The preceding real source dialog
+    # established this fixture's unique temporary parent in Recent. Open that
+    # actual directory row instead, then select its exact child. If the chooser
+    # is already showing the parent, the child is directly selectable.
+    parent = native_named_control(win, path.parent.name, rows)
+    child = native_named_control(win, path.name, rows)
+    if parent is None and child is None:
+        recent = native_named_control(win, "Recent", (*rows, "label", "push button", "list box"))
+        if recent is not None:
+            click_native_control(win, recent)
+        parent = wait(lambda: native_named_control(win, path.parent.name, rows),
+                      f"Native folder chooser lacks fixture parent {path.parent.name}")
+    if parent is not None:
+        click_native_control(win, parent, count=2)
+        child = wait(lambda: native_named_control(win, path.name, rows),
+                     f"Native folder chooser lacks child {path.name}")
+    if child is None:
+        raise AssertionError(f"Native folder chooser lacks exact directory row {path.name}")
+    click_native_control(win, child)
+    wait(lambda: selected_native_row(win, path.name, rows),
+         f"Native directory row {path.name} was not selected")
+    select = wait(lambda: (control if (control := native_named_control(win, "Select", ("push button", "button")))
+                           and control[0]["enabled"] and control[0]["sensitive"] else None),
+                  "Native Select button did not become enabled")
+    checks["folder_chooser_selected_tree"] = native_chooser_tree(win)[0][:150]
+    subprocess.run(["import", "-window", win, str(out / "native-folder-selected.png")], check=True)
+    click_native_control(win, select)
+
+
+def dialog(title, path=None, folder=False):
     # RFD's Linux portal has the requested title; its real Zenity fallback
     # currently does not forward the title. Identify a newly visible native
     # chooser rather than assuming the fallback uses the requested name.
@@ -209,6 +331,18 @@ def dialog(title, path=None):
     time.sleep(.7)
     if path is None:
         key("Escape")
+    elif folder:
+        try:
+            choose_native_folder(win, path)
+        except Exception:
+            try:
+                tree = native_chooser_tree(win)
+                if tree:
+                    checks["folder_chooser_failure_tree"] = tree[0][:150]
+            except Exception as diagnostic_error:
+                checks["folder_chooser_diagnostic_error"] = str(diagnostic_error)
+            subprocess.run(["import", "-window", win, str(out / "native-dialog-failure.png")], check=False)
+            raise
     else:
         key("ctrl+l")
         time.sleep(.3)
@@ -523,8 +657,9 @@ try:
         wait(lambda: disabled_button("Start format benchmark"), "Million-game comparison allowed without chosen scratch")
         press("Up to 100K")
         press("Choose scratch folder…")
-        dialog("Choose scratch folder", suite_scratch)
+        dialog("Choose scratch folder", suite_scratch, folder=True)
         wait(lambda: has(str(suite_scratch)), "Explicit scratch folder missing")
+        assert_unique_format_labels((f"Scratch: {suite_scratch}",))
         press("Resource options")
         wait(lambda: has("1 run"), "Resource options missing")
         assert_unique_format_labels(("1. Source PGN", "2. Formats", "3. Scale and resources",
