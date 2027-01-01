@@ -18,13 +18,14 @@ mod focus_geometry;
 mod focus_reveal;
 mod format_suite_ui;
 use format_suite_ui::{FormatSuiteUi, WorkspaceMode};
+mod operation_progress;
 mod presentation;
 use presentation::BadgeTone;
 mod preview_result;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 // GPUI Label paints the theme foreground explicitly rather than inheriting
@@ -171,6 +172,7 @@ struct Workspace {
     status: String,
     policy: core::Policy,
     cancel: Option<core::Cancel>,
+    operation_progress: operation_progress::OperationProgress,
     table: Entity<TableState<Games>>,
     scale: u32,
     source_focus: FocusHandle,
@@ -220,6 +222,7 @@ impl Workspace {
             status: "Open a local chess database.".into(),
             policy: core::Policy::Strict,
             cancel: None,
+            operation_progress: Default::default(),
             table,
             scale: 100,
             source_focus: cx.focus_handle(),
@@ -265,6 +268,27 @@ impl Workspace {
     fn busy(&self) -> bool {
         self.cancel.is_some()
     }
+    fn request_cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(token) = &self.cancel
+            && self.operation_progress.request_cancel()
+        {
+            token.cancel();
+            let status = "Cancelling…".to_owned();
+            if self.mode == WorkspaceMode::Compare {
+                self.suite_status = status;
+            } else {
+                self.status = status;
+            }
+            cx.notify();
+        }
+    }
+    fn operation_bar(&self, id: &'static str, label: &'static str) -> Progress {
+        let percent = self.operation_progress.percent();
+        Progress::new(id)
+            .accessibility_label(label)
+            .loading(percent.is_none())
+            .value(percent.unwrap_or(0.))
+    }
     fn select(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {
             return;
@@ -288,6 +312,7 @@ impl Workspace {
         });
         self.status = "Inspecting source…".into();
         let cancel = core::Cancel::default();
+        self.operation_progress = Default::default();
         self.cancel = Some(cancel.clone());
         let mailbox = Arc::new(Mutex::new(Mailbox::default()));
         let worker = mailbox.clone();
@@ -347,6 +372,7 @@ impl Workspace {
         }
         .into();
         let cancel = core::Cancel::default();
+        self.operation_progress = Default::default();
         self.cancel = Some(cancel.clone());
         let mailbox = Arc::new(Mutex::new(Mailbox::default()));
         let worker = mailbox.clone();
@@ -436,6 +462,7 @@ impl Workspace {
         self.query_benchmark_report = None;
         self.status = "Starting explicit strict Brett writer…".into();
         let cancel = core::Cancel::default();
+        self.operation_progress = Default::default();
         self.cancel = Some(cancel.clone());
         let mailbox = Arc::new(Mutex::new(Mailbox::default()));
         let worker = mailbox.clone();
@@ -490,6 +517,7 @@ impl Workspace {
         }
         .into();
         let cancel = core::Cancel::default();
+        self.operation_progress = Default::default();
         self.cancel = Some(cancel.clone());
         let mailbox = Arc::new(Mutex::new(Mailbox::default()));
         let worker = mailbox.clone();
@@ -530,6 +558,7 @@ impl Workspace {
         self.query_benchmark_report = None;
         self.status = "Verifying representative database queries…".into();
         let cancel = core::Cancel::default();
+        self.operation_progress = Default::default();
         self.cancel = Some(cancel.clone());
         let mailbox = Arc::new(Mutex::new(Mailbox::default()));
         let worker = mailbox.clone();
@@ -557,6 +586,8 @@ impl Workspace {
     }
     fn poll(&self, mailbox: Arc<Mutex<Mailbox>>, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
+            let started = Instant::now();
+            let mut first = true;
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(100))
@@ -567,8 +598,20 @@ impl Workspace {
                 };
                 let done = finished.is_some();
                 let result = this.update_in(cx, |this, window, cx| {
-                    if let Some(p) = progress {
-                        let status = format!("{:?}: {}", p.phase, presentation::records(p.records));
+                    let change = this.operation_progress.tick(
+                        progress.map(|p| operation_progress::Report {
+                            phase: match p.phase {
+                                core::Phase::Writing => operation_progress::Phase::Writing,
+                                core::Phase::Verifying => operation_progress::Phase::Verifying,
+                                core::Phase::Finalizing => operation_progress::Phase::Finalizing,
+                            },
+                            records: p.records,
+                            total: p.total_records,
+                        }),
+                        started.elapsed(),
+                    );
+                    let changed = change.is_some();
+                    if let Some(status) = change {
                         if this.mode == WorkspaceMode::Compare {
                             this.suite_status = status;
                         } else {
@@ -577,6 +620,7 @@ impl Workspace {
                     }
                     if let Some(done) = finished {
                         this.cancel = None;
+                        this.operation_progress = Default::default();
                         if this.restore_source_focus {
                             this.restore_source_focus = false;
                             this.source_focus.focus(window, cx);
@@ -601,7 +645,11 @@ impl Workspace {
                                 this.inspection = Some(info);
                             }
                             Finished::Inspection(Err(e)) => {
-                                this.status = format!("Inspection failed: {e}")
+                                this.status = if e.cancelled {
+                                    "Inspection cancelled.".into()
+                                } else {
+                                    format!("Inspection failed: {e}")
+                                }
                             }
                             Finished::Conversion(receipt) => {
                                 let verified =
@@ -654,7 +702,11 @@ impl Workspace {
                                 this.benchmark_report = Some(report);
                             }
                             Finished::Benchmark(Err(e)) => {
-                                this.status = format!("Benchmark failed: {e}")
+                                this.status = if e.cancelled {
+                                    "Benchmark cancelled.".into()
+                                } else {
+                                    format!("Benchmark failed: {e}")
+                                }
                             }
                             Finished::QueryBenchmark(Ok(report)) => {
                                 let verified = report
@@ -669,7 +721,11 @@ impl Workspace {
                                 this.query_benchmark_report = Some(report);
                             }
                             Finished::QueryBenchmark(Err(e)) => {
-                                this.status = format!("Query benchmark failed: {e}");
+                                this.status = if e.cancelled {
+                                    "Query benchmark cancelled.".into()
+                                } else {
+                                    format!("Query benchmark failed: {e}")
+                                };
                             }
                             Finished::FormatSuite(Ok(report)) => {
                                 this.suite_status = format!(
@@ -688,7 +744,10 @@ impl Workspace {
                             }
                         }
                     }
-                    cx.notify();
+                    if first || changed || done {
+                        cx.notify();
+                    }
+                    first = false;
                 });
                 if done || result.is_err() {
                     break;
@@ -1079,23 +1138,22 @@ impl Render for Workspace {
             if busy {
                 welcome = welcome
                     .child(
-                        Progress::new("inspection-progress")
-                            .loading(true)
-                            .accessibility_label("Inspecting database")
+                        self.operation_bar("inspection-progress", "Inspecting database")
                             .with_size(gpui_kit::component::Size::Size(px(6. * scale))),
                     )
                     .child(
                         reveal.wrap(
                             Button::new("cancel")
-                                .label("Cancel operation")
+                                .label(if self.operation_progress.cancelling() {
+                                    "Cancelling…"
+                                } else {
+                                    "Cancel operation"
+                                })
+                                .disabled(self.operation_progress.cancelling())
                                 .h(control_height)
                                 .track_focus(&self.operation_focus)
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(c) = &this.cancel {
-                                        c.cancel();
-                                        this.status = "Cancellation requested…".into();
-                                        cx.notify();
-                                    }
+                                    this.request_cancel(cx);
                                 })),
                         ),
                     );
@@ -1227,10 +1285,11 @@ impl Render for Workspace {
                                 )
                                 .child(Label::new(source_info).id("active-source-format"))
                                 .child(
-                                    Progress::new("conversion-progress")
-                                        .loading(true)
-                                        .with_size(gpui_kit::component::Size::Size(px(14. * scale)))
-                                        .accessibility_label("Operation in progress"),
+                                    self.operation_bar(
+                                        "conversion-progress",
+                                        "Current phase progress",
+                                    )
+                                    .with_size(gpui_kit::component::Size::Size(px(14. * scale))),
                                 )
                                 .child(
                                     LiveRegion::new("conversion-status", self.status.clone())
@@ -1240,17 +1299,18 @@ impl Render for Workspace {
                                 .child(
                                     reveal.wrap(
                                         Button::new("cancel")
-                                            .label("Cancel operation")
+                                            .label(if self.operation_progress.cancelling() {
+                                                "Cancelling…"
+                                            } else {
+                                                "Cancel operation"
+                                            })
+                                            .disabled(self.operation_progress.cancelling())
                                             .large()
                                             .h(px(52. * scale))
                                             .w_full()
                                             .track_focus(&self.operation_focus)
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                if let Some(c) = &this.cancel {
-                                                    c.cancel();
-                                                    this.status = "Cancellation requested…".into();
-                                                    cx.notify();
-                                                }
+                                                this.request_cancel(cx);
                                             })),
                                     ),
                                 ),

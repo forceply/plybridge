@@ -547,6 +547,7 @@ pub(crate) fn select_prefix(
         count += 1;
         progress(Progress {
             phase: Phase::Writing,
+            total_records: None,
             records: count,
         });
         if count == record_limit {
@@ -577,6 +578,7 @@ pub(crate) fn select_prefix(
         reopened.add(&record)?;
         progress(Progress {
             phase: Phase::Verifying,
+            total_records: None,
             records: reopened.count,
         });
         Ok(())

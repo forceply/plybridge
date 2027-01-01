@@ -24,3 +24,27 @@ follow-up is isolated on the fully qualified source before new tests.
   screenshots, reflow/focus, exact same previous correctness gates before
   visual acceptance. Local formatting and harness syntax are not visual
   qualification; native macOS AX/screen-reader listening remains unresolved.
+
+## Honest progress and cancellation refinement
+
+Native work reports are coalesced into one accessible phase/status update per
+second within a phase, with immediate phase transitions and terminal receipts.
+The toolkit progress control retains its reduced-motion-aware behavior and
+stable dimensions. A determinate fraction is admitted only when the worker
+provides a positive exact expected record count for that particular phase
+(such as reopening the just-written staged output against the actual streamed
+logical count); an estimated or user-configured limit, pre-inspection count,
+zero denominator, overrun, finalization, or unmeasured benchmark phase never
+becomes a percentage. A phase reaching 100% is not a publication claim.
+
+Cancellation changes the action to disabled “Cancelling…” and one live status,
+latches until the real worker terminal receipt, and suppresses previously
+queued or later progress. If completion wins the cancellation race, display
+the actual completed outcome; never manufacture cancellation or completion.
+No change to cancellation tokens, staging, fidelity, finalization, publishing
+or source-file behavior. Unit tests cover unknown/valid/overrun counts, pending
+and late updates, coalescing, phase transitions and exactly one cancellation.
+Actual native cancellation must still leave the source unchanged, no output
+and no staging residue; the intermediate state is required to be non-actionable
+whenever observable. Native Linux visual/keyboard and real Mac qualification
+remain separate gates.

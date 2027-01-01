@@ -136,6 +136,7 @@ fn trial(
         if l.count.is_multiple_of(4096) {
             progress(Progress {
                 phase: Phase::Verifying,
+                total_records: None,
                 records: l.count,
             });
         }

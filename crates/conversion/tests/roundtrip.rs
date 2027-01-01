@@ -83,6 +83,38 @@ fn real_native_roundtrip_and_golden_expectations() {
     assert!(fs::read_to_string(&export).unwrap().contains("{after e4}"));
 }
 #[test]
+fn progress_totals_describe_only_the_verified_phase() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("games.pgn");
+    let database = dir.path().join("games.pbyte");
+    fixture(&source);
+    let mut updates = Vec::new();
+    let p = plan(
+        &source,
+        Format::Pgn,
+        &database,
+        Format::PlyByte,
+        Policy::Strict,
+    )
+    .unwrap();
+    let receipt = execute(p, &Cancel::default(), |p| updates.push(p));
+    assert_eq!(receipt.outcome, Outcome::Completed);
+    assert_eq!(receipt.written_records, 3);
+    let verification: Vec<_> = updates
+        .iter()
+        .filter(|p| matches!(p.phase, Phase::Verifying))
+        .collect();
+    assert_eq!(verification.first().unwrap().records, 0);
+    assert_eq!(verification.last().unwrap().records, 3);
+    assert!(verification.iter().all(|p| p.total_records == Some(3)));
+    assert!(
+        updates
+            .iter()
+            .filter(|p| !matches!(p.phase, Phase::Verifying))
+            .all(|p| p.total_records.is_none())
+    );
+}
+#[test]
 fn malformed_unsupported_cancellation_and_conflict() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("bad.pgn");

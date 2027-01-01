@@ -943,6 +943,12 @@ try:
         assert not has("Choose destination…") and not has("Start conversion"), "Inactive route controls crowd the real running state"
         screenshot("desktop-conversion-running.png")
         press("Cancel operation")
+        # The worker may acknowledge immediately. If the intermediate state
+        # remains observable, it must never invite another cancel request.
+        wait(lambda: has("Cancelling…") or has("Cancelled"), "No cancelling or cancelled state")
+        if has("Cancelling…") and not has("Cancelled"):
+            assert disabled_button("Cancelling…") or has("Cancelled"), "Repeat cancellation remained actionable"
+            assert not has("Cancel operation") or has("Cancelled"), "Old cancel action reappeared"
         wait(lambda: has("Cancelled") and has("Verification not completed."), "No cancelled terminal outcome", 30)
         assert not has("0 lost fields · 0 excluded records"), "Cancelled operation claimed final zero loss"
         assert not cancelled.exists()

@@ -652,6 +652,7 @@ fn execute_inner(
         let (digest, coverage) = strict_source(&copied, cancel)?;
         progress(Progress {
             phase: Phase::Writing,
+            total_records: None,
             records: 0,
         });
         run_writer(
@@ -665,6 +666,7 @@ fn execute_inner(
         )?;
         progress(Progress {
             phase: Phase::Verifying,
+            total_records: None,
             records: 0,
         });
         let verification = compare_family(digest, coverage, &family, p.destination_format, cancel)?;
@@ -677,6 +679,7 @@ fn execute_inner(
         }
         progress(Progress {
             phase: Phase::Finalizing,
+            total_records: None,
             records: receipt
                 .verification
                 .as_ref()

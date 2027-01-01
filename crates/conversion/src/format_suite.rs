@@ -504,6 +504,7 @@ fn read_trials(
             fail_if_interrupted(stage, user)?;
             progress(Progress {
                 phase: Phase::Verifying,
+                total_records: None,
                 records: 0,
             });
             let start = Instant::now();

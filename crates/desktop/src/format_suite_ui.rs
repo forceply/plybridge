@@ -2,7 +2,6 @@
 //! correctness admission, disk guard, timing and result status; the desktop
 //! never invents a comparison or implicitly authorizes source data loss.
 use super::*;
-use gpui_kit::component::progress::Progress as NativeProgress;
 use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
 use gpui_kit::component::tag::Tag;
 
@@ -251,6 +250,7 @@ impl Workspace {
         self.suite.clear_report();
         self.suite_status = "Preparing a verified same-corpus comparison…".into();
         let cancel = core::Cancel::default();
+        self.operation_progress = Default::default();
         self.cancel = Some(cancel.clone());
         let mailbox = Arc::new(Mutex::new(Mailbox::default()));
         let worker = mailbox.clone();
@@ -587,16 +587,17 @@ impl Workspace {
         }
         let action = if busy {
             Button::new("suite-operation")
-                .label("Cancel format benchmark")
+                .label(if self.operation_progress.cancelling() {
+                    "Cancelling…"
+                } else {
+                    "Cancel format benchmark"
+                })
+                .disabled(self.operation_progress.cancelling())
                 .icon(IconName::Square)
                 .h(px(56. * scale))
                 .track_focus(&self.suite_operation_focus)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(cancel) = &this.cancel {
-                        cancel.cancel();
-                        this.suite_status = "Cancellation requested…".into();
-                        cx.notify();
-                    }
+                    this.request_cancel(cx);
                 }))
         } else {
             Button::new("suite-operation")
@@ -621,9 +622,7 @@ impl Workspace {
             );
         if busy {
             action_card = action_card.child(
-                NativeProgress::new("suite-progress")
-                    .accessibility_label("Format benchmark progress")
-                    .loading(true)
+                self.operation_bar("suite-progress", "Format benchmark phase progress")
                     .w_full(),
             );
         }
