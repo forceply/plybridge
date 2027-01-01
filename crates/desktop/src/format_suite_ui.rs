@@ -858,15 +858,7 @@ impl Workspace {
                 && time.is_finite()
                 && time > 0.
             {
-                if (time - best).abs() <= f64::EPSILON {
-                    "Fastest measured read".into()
-                } else {
-                    format!(
-                        "{:.2}×{}fastest measured read time",
-                        time / best,
-                        if wide_summary { "\n" } else { " " }
-                    )
-                }
+                presentation::relative_read_time(time, best, wide_summary)
             } else {
                 "Not ranked".into()
             };

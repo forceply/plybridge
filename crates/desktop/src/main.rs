@@ -7,7 +7,7 @@ use gpui_kit::component::empty::Empty;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::live_region::LiveRegion;
 use gpui_kit::component::progress::Progress;
-use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
+use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableEvent, TableState};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::toolbar::{Toolbar, ToolbarGroup};
 use gpui_kit::component::*;
@@ -18,6 +18,7 @@ mod focus_geometry;
 mod focus_reveal;
 mod format_suite_ui;
 use format_suite_ui::{FormatSuiteUi, WorkspaceMode};
+mod presentation;
 mod preview_result;
 use std::{
     path::PathBuf,
@@ -156,7 +157,16 @@ impl Workspace {
         window.set_window_title("PlyBridge — Convert");
         let dark = ThemeMode::from(window.appearance()).is_dark();
         Theme::change(ThemeMode::from(window.appearance()), Some(window), cx);
+        Self::apply_dark_control_borders(dark, cx);
         let table = cx.new(|cx| TableState::new(Games::default(), window, cx).row_selectable(true));
+        // The table keeps native row selection and keyboard navigation. Refresh
+        // only the surrounding view when the selected record changes.
+        cx.subscribe(&table, |_, _, event, cx| {
+            if matches!(event, TableEvent::SelectRow(_) | TableEvent::ClearSelection) {
+                cx.notify();
+            }
+        })
+        .detach();
         let mut this = Self {
             mode: WorkspaceMode::Convert,
             suite: FormatSuiteUi::default(),
@@ -197,6 +207,17 @@ impl Workspace {
             this.destination = args.next().map(PathBuf::from);
         }
         this
+    }
+    fn apply_dark_control_borders(dark: bool, cx: &mut App) {
+        if dark {
+            // Default/secondary buttons use input/border respectively. Keep
+            // native foreground and focus colors, but make resting dark
+            // outlines distinguishable from both the card and the canvas.
+            Theme::update(cx, |theme| {
+                theme.colors.border = rgb(0x707070).into();
+                theme.colors.input = rgb(0x777777).into();
+            });
+        }
     }
     fn set_scale(&mut self, scale: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.scale = scale.clamp(100, 200);
@@ -515,7 +536,7 @@ impl Workspace {
                 let done = finished.is_some();
                 let result = this.update_in(cx, |this, window, cx| {
                     if let Some(p) = progress {
-                        let status = format!("{:?}: {} records", p.phase, p.records);
+                        let status = format!("{:?}: {}", p.phase, presentation::records(p.records));
                         if this.mode == WorkspaceMode::Compare {
                             this.suite_status = status;
                         } else {
@@ -551,17 +572,24 @@ impl Workspace {
                                 this.status = format!("Inspection failed: {e}")
                             }
                             Finished::Conversion(receipt) => {
-                                this.status = format!(
-                                    "{:?}: {} records; verification {}; {} lost fields.",
-                                    receipt.outcome,
-                                    receipt.written_records,
-                                    if receipt.verification.as_ref().is_some_and(|v| v.equal) {
-                                        "passed"
-                                    } else {
-                                        "not passed"
-                                    },
-                                    receipt.losses.fields
-                                );
+                                let verified =
+                                    receipt.verification.as_ref().is_some_and(|v| v.equal);
+                                this.status = if receipt.outcome == core::Outcome::Cancelled {
+                                    presentation::cancelled_status(verified).into()
+                                } else {
+                                    format!(
+                                        "{:?}: {}; verification {}; {} lost {}.",
+                                        receipt.outcome,
+                                        presentation::records(receipt.written_records),
+                                        if verified { "passed" } else { "not passed" },
+                                        receipt.losses.fields,
+                                        if receipt.losses.fields == 1 {
+                                            "field"
+                                        } else {
+                                            "fields"
+                                        }
+                                    )
+                                };
                                 if receipt.outcome == core::Outcome::Completed
                                     && receipt.verification.as_ref().is_some_and(|v| v.equal)
                                 {
@@ -587,8 +615,8 @@ impl Workspace {
                             }
                             Finished::Benchmark(Ok(report)) => {
                                 this.status = format!(
-                                    "Benchmark completed: {} records; {} measured driver lanes.",
-                                    report.reference_records,
+                                    "Benchmark completed: {}; {} measured driver lanes.",
+                                    presentation::records(report.reference_records),
                                     report.lanes.iter().filter(|l| !l.trials.is_empty()).count()
                                 );
                                 this.benchmark_report = Some(report);
@@ -770,6 +798,7 @@ impl Render for Workspace {
                                 Some(w),
                                 cx,
                             );
+                            Self::apply_dark_control_borders(this.dark, cx);
                             this.set_scale(this.scale, w, cx);
                         })),
                 ),
@@ -1122,7 +1151,7 @@ impl Render for Workspace {
             core::Format::Scid5 => "SCID5",
         };
         let source_info = match info.record_count {
-            Some(count) => format!("{source_format_name} · {count} records"),
+            Some(count) => format!("{source_format_name} · {}", presentation::records(count)),
             None => format!("{source_format_name} · total not counted"),
         };
         // A real in-progress state, not an inactive destination form.
@@ -1258,6 +1287,13 @@ impl Render for Workspace {
                 )));
             }
             for (index, message) in r.errors.iter().enumerate() {
+                // The outcome tag already says Cancelled; retain every other
+                // diagnostic, including cleanup errors and staging residue.
+                if r.outcome == core::Outcome::Cancelled
+                    && message.eq_ignore_ascii_case("Cancelled")
+                {
+                    continue;
+                }
                 details = details.child(Label::new(message.clone()).id(("receipt-error", index)));
             }
             for (index, warning) in r.warnings.iter().enumerate() {
@@ -1350,8 +1386,8 @@ impl Render for Workspace {
         if let Some(r) = &self.benchmark_report {
             details = details.child(Label::new(r.operation.clone()).font_semibold());
             details = details.child(Label::new(format!(
-                "{} records · {:.2} MiB {}",
-                r.reference_records,
+                "{} · {:.2} MiB {}",
+                presentation::records(r.reference_records),
                 r.selected_file_bytes as f64 / 1048576.,
                 if r.reference_executable_sha256.is_some() {
                     "source family"
@@ -1530,14 +1566,14 @@ impl Render for Workspace {
         }
         if let Some(r) = &self.receipt {
             let previous = div().v_flex().gap_1().child(Label::new(format!(
-                "{}: {:.3} s · {} records",
+                "{}: {:.3} s · {}",
                 match (r.outcome, r.verification.as_ref().is_some_and(|v| v.equal)) {
                     (core::Outcome::Completed, true) => "Verified conversion",
                     (_, true) => "Staged output verified; publication not completed",
                     _ => "Conversion not verified",
                 },
                 r.elapsed_ms as f64 / 1000.,
-                r.written_records
+                presentation::records(r.written_records)
             )));
             let previous = previous.child(Label::new(format!(
                 "Source slots: {} · deleted: {} · nonplayable: {} · metadata coverage limited: {}",
@@ -1547,18 +1583,19 @@ impl Render for Workspace {
                 r.source_coverage.metadata_incomplete_records
             )));
             if newer_benchmark {
-                technical = technical.child(
-                    div()
-                        .id("previous-conversion")
-                        .v_flex()
-                        .gap_1()
-                        .child(Label::new("Previous conversion").font_semibold())
-                        .child(Label::new(format!(
-                            "{} lost fields · {} excluded records",
-                            r.losses.fields, r.losses.records
-                        )))
-                        .child(previous),
-                );
+                let mut previous_card = div()
+                    .id("previous-conversion")
+                    .v_flex()
+                    .gap_1()
+                    .child(Label::new("Previous conversion").font_semibold());
+                if let Some(loss) = presentation::loss_summary(
+                    r.outcome == core::Outcome::Cancelled,
+                    r.losses.fields,
+                    r.losses.records,
+                ) {
+                    previous_card = previous_card.child(Label::new(loss));
+                }
+                technical = technical.child(previous_card.child(previous));
             } else {
                 technical = technical.child(
                     div()
@@ -1584,8 +1621,8 @@ impl Render for Workspace {
                 }
                 details = details.child(
                     Label::new(format!(
-                        "{} records processed · {:.3} s",
-                        r.written_records,
+                        "{} processed · {:.3} s",
+                        presentation::records(r.written_records),
                         r.elapsed_ms as f64 / 1000.
                     ))
                     .id("conversion-measured-summary")
@@ -2220,27 +2257,21 @@ impl Render for Workspace {
             } else {
                 (Tag::danger(), "Not published")
             };
-            result = result.child(
-                div()
-                    .h_flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        tag.text_base().child(
-                            Label::new(title)
-                                .id("convert-result-status")
-                                .font_semibold(),
-                        ),
-                    )
-                    .child(
-                        Label::new(format!(
-                            "{} lost fields · {} excluded records",
-                            receipt.losses.fields, receipt.losses.records
-                        ))
-                        .id("convert-result-loss"),
-                    ),
+            let mut outcome = div().h_flex().flex_wrap().gap_2().items_center().child(
+                tag.text_base().child(
+                    Label::new(title)
+                        .id("convert-result-status")
+                        .font_semibold(),
+                ),
             );
+            if let Some(loss) = presentation::loss_summary(
+                receipt.outcome == core::Outcome::Cancelled,
+                receipt.losses.fields,
+                receipt.losses.records,
+            ) {
+                outcome = outcome.child(Label::new(loss).id("convert-result-loss"));
+            }
+            result = result.child(outcome);
         }
         if has_result {
             result = result
@@ -2249,9 +2280,12 @@ impl Render for Workspace {
         result = result.child(details);
         let shown = info.preview.len();
         let preview_title = if info.preview_complete {
-            format!("Game preview · {shown} records")
+            format!("Game preview · {}", presentation::records(shown as u64))
         } else {
-            format!("Game preview · first {shown} records")
+            format!(
+                "Game preview · first {}",
+                presentation::records(shown as u64)
+            )
         };
         let mut preview = div()
             .id("source-preview-pane")
@@ -2269,6 +2303,35 @@ impl Render for Workspace {
                     .id("source-preview-empty"),
             );
         } else {
+            // Show complete player/event text of the selected record without
+            // opening a dialog or changing table focus. The native table
+            // still carries full cell AX labels, selection and copy support.
+            if let Some(row) = self.table.read(cx).selected_row()
+                && let Some(record) = info.preview.get(row)
+            {
+                preview = preview.child(
+                    div()
+                        .id("preview-selected-game")
+                        .v_flex()
+                        .gap_1()
+                        .min_w_0()
+                        .child(
+                            Label::new(format!(
+                                "{} — {}",
+                                record.white.as_deref().unwrap_or("?"),
+                                record.black.as_deref().unwrap_or("?")
+                            ))
+                            .id("preview-selected-players")
+                            .font_semibold()
+                            .whitespace_normal(),
+                        )
+                        .child(
+                            Label::new(record.event.as_deref().unwrap_or("?").to_string())
+                                .id("preview-selected-event")
+                                .whitespace_normal(),
+                        ),
+                );
+            }
             // Occupy the useful work area with actual rows, not a huge empty
             // table. The preview's independent native scroll keeps the outer
             // route controls accessible; long names retain full AX labels.

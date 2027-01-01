@@ -175,7 +175,7 @@ def assert_table_measurements_separate(expected_count):
             if item["role"] != "label":
                 continue
             read = name.startswith("Verified:") and "games/s" in name
-            rank = "Fastest measured read" in name or "fastest measured read time" in name
+            rank = "Fastest measured read" in name or "as long as fastest" in name
             if not read and not rank:
                 continue
             component = node.get_component_iface()
@@ -581,8 +581,9 @@ try:
         for index in range(1, 25):
             seq = openings[(index - 1) % len(openings)]
             score = results[(index - 1) % len(results)]
+            event = f"Training round {index:02} — long event name for complete preview metadata"
             corpus.append(
-                f'[Event "Training round {index:02}"]\n[Site "PlyBridge synthetic"]\n'
+                f'[Event "{event}"]\n[Site "PlyBridge synthetic"]\n'
                 f'[Date "2026.01.{index:02}"]\n[Round "{index}"]\n'
                 f'[White "Synthetic White {index:02}"]\n[Black "Synthetic Black {index:02}"]\n'
                 f'[Result "{score}"]\n\n{seq} {score}\n\n'
@@ -593,6 +594,20 @@ try:
         dialog("Open source", populated)
         wait(lambda: has("Synthetic White 01") and has("Game preview · 24 records"), "Populated 24-game preview not displayed")
         screenshot("desktop-populated-preview.png")
+        # A selected row shows the full names without modal navigation or
+        # changing table focus. Exercise the actual grid's native arrow keys.
+        navigate("Source game preview")
+        key("Down")
+        wait(lambda: has("Synthetic White 01 — Synthetic Black 01"), "Full selected player names missing")
+        wait(lambda: any(n["role"] == "label" and n["name"] == "Training round 01 — long event name for complete preview metadata" for n in nodes()), "Full selected event label missing")
+        assert "Source game preview" in focused(), "Selected game details moved keyboard focus"
+        screenshot("desktop-preview-selected.png")
+        key("Down")
+        wait(lambda: has("Synthetic White 02 — Synthetic Black 02"), "Selected preview did not track next row")
+        assert not has("Synthetic White 01 — Synthetic Black 01")
+        key("Escape")
+        wait(lambda: not has("Synthetic White 02 — Synthetic Black 02"), "Clearing preview selection left stale details")
+        checks["selected_preview_full_text"] = True
         assert hashlib.sha256(populated.read_bytes()).hexdigest() == populated_hash
         checks["populated_real_game_preview"] = True
         # Select the fresh SCID folder destination in the same real workspace.
@@ -608,7 +623,7 @@ try:
         dialog("Choose a new SCID database folder name", si4)
         wait(lambda: has("Ready to convert."), "SCID destination preflight missing")
         press("Start conversion")
-        wait(lambda: has("Completed: 1 records; verification passed; 0 lost fields."), "SCID GUI conversion did not complete")
+        wait(lambda: has("Completed: 1 record; verification passed; 0 lost fields."), "SCID GUI conversion did not complete")
         assert {p.name for p in si4.iterdir()} == {"database.si4", "database.sg4", "database.sn4"}
         checks["keyboard_scid4_folder"] = verify(si4_source, si4)
         screenshot("desktop-scid4.png")
@@ -647,7 +662,7 @@ try:
         wait(lambda: has("Brett benchmark fixture"), "Independent export source preview missing")
         press("More drivers…")
         press("Compare Brett export…")
-        wait(lambda: has("Benchmark completed: 1 records; 2 measured driver lanes."), "Bundled Brett benchmark did not complete without a chooser", 45)
+        wait(lambda: has("Benchmark completed: 1 record; 2 measured driver lanes."), "Bundled Brett benchmark did not complete without a chooser", 45)
         # Both separate lane measurement labels must be present to assistive
         # technology, even if their text is identical. GPUI debug aborts on
         # duplicate accessibility IDs; optimized builds can silently omit one.
@@ -760,7 +775,8 @@ try:
         assert not has("Choose destination…") and not has("Start conversion"), "Inactive route controls crowd the real running state"
         screenshot("desktop-conversion-running.png")
         press("Cancel operation")
-        wait(lambda: has("Cancelled:"), "No cancelled terminal outcome", 30)
+        wait(lambda: has("Cancelled") and has("Verification not completed."), "No cancelled terminal outcome", 30)
+        assert not has("0 lost fields · 0 excluded records"), "Cancelled operation claimed final zero loss"
         assert not cancelled.exists()
         assert not list(directory.glob(".plybridge-stage-*"))
         assert hashlib.sha256(long_source.read_bytes()).hexdigest() == long_hash
@@ -864,7 +880,7 @@ try:
         assert len(saved["lanes"]) == 2 and all(lane["status"] == "valid" for lane in saved["lanes"])
         reads = [lane["read_median_seconds"] for lane in saved["lanes"]]
         assert all(t is not None and t > 0 for t in reads)
-        ranking_labels = [n["name"] for n in nodes() if "Fastest measured read" in (n["name"] or "") or "fastest measured read time" in (n["name"] or "")]
+        ranking_labels = [n["name"] for n in nodes() if "Fastest measured read" in (n["name"] or "") or "as long as fastest" in (n["name"] or "")]
         expected_fastest = sum(abs(t - min(reads)) <= 2.220446049250313e-16 for t in reads)
         assert sum("Fastest measured read" in label for label in ranking_labels) == expected_fastest
         assert len(ranking_labels) == len(reads)
