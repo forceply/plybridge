@@ -5,6 +5,7 @@ import io
 from pathlib import Path, PurePosixPath
 import tarfile
 import tempfile
+import subprocess
 import unittest
 
 spec = importlib.util.spec_from_file_location("license_inventory", Path(__file__).with_name("license-inventory.py"))
@@ -13,6 +14,33 @@ spec.loader.exec_module(inventory)
 
 
 class InventorySafetyTests(unittest.TestCase):
+    def test_workspace_revision_clean_nested_and_dirty(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve()
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            lock = root / "Cargo.lock"
+            lock.write_text("# synthetic lock\n")
+            (root / "nested").mkdir()
+            subprocess.run(["git", "add", "Cargo.lock"], cwd=root, check=True)
+            subprocess.run(["git", "-c", "user.name=Preview test", "-c",
+                            "user.email=preview-test@example.invalid", "-c",
+                            "commit.gpgsign=false", "commit", "-qm", "fixture"],
+                           cwd=root, check=True)
+            revision, checksum = inventory.workspace_revision(root)
+            self.assertRegex(revision, r"^[0-9a-f]{40}$")
+            self.assertEqual(checksum, inventory.sha_file(lock))
+            # Git forward-slash syntax must work on both Windows and Unix.
+            self.assertEqual(inventory.workspace_revision(Path(root.as_posix())), (revision, checksum))
+            with self.assertRaisesRegex(ValueError, "source root must be exact Git checkout"):
+                inventory.workspace_revision(root / "nested")
+            (root / "untracked.pyc").write_bytes(b"not a tracked output")
+            with self.assertRaisesRegex(ValueError, "untracked.pyc"):
+                inventory.workspace_revision(root)
+            (root / "untracked.pyc").unlink()
+            lock.write_text("# changed lock\n")
+            with self.assertRaisesRegex(ValueError, "Cargo.lock"):
+                inventory.workspace_revision(root)
+
     def test_notice_paths_and_nonlegal_assets(self):
         for name in ("LICENSE.cbh2pgn", "LICENSE.chromium", "licenses/ChessDB-NOTICE.txt", "THIRD_PARTY_NOTICES", "AUTHORS"):
             self.assertTrue(inventory.is_notice(PurePosixPath(name)), name)

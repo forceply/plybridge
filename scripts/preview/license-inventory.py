@@ -122,13 +122,17 @@ def lock_key(pkg):
 
 
 def workspace_revision(root):
-    if run("git", "rev-parse", "--show-toplevel", cwd=root) != str(root):
+    # Git emits forward-slash paths on Windows while pathlib renders
+    # native separators. Compare underlying directory identity, not text.
+    git_root = Path(run("git", "rev-parse", "--show-toplevel", cwd=root)).resolve(strict=True)
+    if not git_root.samefile(root.resolve(strict=True)):
         raise ValueError("source root must be exact Git checkout")
     revision = run("git", "rev-parse", "HEAD", cwd=root)
     if not SHA1.fullmatch(revision):
         raise ValueError("unexpected Git commit ID")
-    if run("git", "status", "--porcelain", "--untracked-files=normal", cwd=root):
-        raise ValueError("source checkout is dirty; exact source manifest refused")
+    dirty = run("git", "status", "--porcelain", "--untracked-files=normal", cwd=root)
+    if dirty:
+        raise ValueError(f"source checkout is dirty; exact source manifest refused:\n{dirty}")
     lock = root / "Cargo.lock"
     if not lock.is_file():
         raise ValueError("missing Cargo.lock")
@@ -346,11 +350,11 @@ def collect_git(package, source, root):
             raise ValueError("package legal-text budget exceeded")
         if any(k.casefold() == str(rel).casefold() for k in found):
             raise ValueError("aliased Git legal-text member")
-        found[str(rel)] = (data, {"kind": "git", "source_path": str(package_path / rel), "commit": revision})
+        found[str(rel)] = (data, {"kind": "git", "source_path": (package_path / rel).as_posix(), "commit": revision})
         primary |= (is_declared or primary_name(rel)) and primary_complete(data)
     if declared is not None and str(declared) not in found:
         raise ValueError("declared Git license_text missing")
-    return found, primary, {"git": {"sha1": revision}, "path_in_vcs": str(package_path)}, {
+    return found, primary, {"git": {"sha1": revision}, "path_in_vcs": package_path.as_posix()}, {
         "kind": "git", "source": source, "repository_url": url, "git_commit": revision,
     }
 
@@ -373,7 +377,7 @@ def collect_local(package, root, revision):
         "LICENSE": (data, {"kind": "workspace", "source_path": "LICENSE", "commit": revision})
     }, True, {"git": {"sha1": revision}}, {
         "kind": "workspace", "source": None,
-        "path": str(src.relative_to(root)), "git_commit": revision,
+        "path": src.relative_to(root).as_posix(), "git_commit": revision,
     }
 
 
