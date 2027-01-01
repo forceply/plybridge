@@ -162,6 +162,40 @@ def assert_format_summary_visible():
         {"window_width": width, "window_height": height, "rows": observed})
 
 
+def assert_table_measurements_separate(expected_count):
+    # Inspect actual sibling label geometry in the wide result table. The
+    # previous 1160px screenshot painted throughput over the adjacent rank.
+    # Every readable measurement must occupy its own non-overlapping column.
+    width, height = window_size()
+    def observed():
+        data, accessibles = at.tree(app)
+        reads, ranks = [], []
+        for item, node in zip(data, accessibles):
+            name = item["name"] or item["text"] or ""
+            if item["role"] != "label":
+                continue
+            read = name.startswith("Verified:") and "games/s" in name
+            rank = "Fastest measured read" in name or "fastest measured read time" in name
+            if not read and not rank:
+                continue
+            component = node.get_component_iface()
+            if component is None:
+                continue
+            r = component.get_extents(at.Atspi.CoordType.WINDOW)
+            rect = {"name":name,"role":"label","x":r.x,"y":r.y,"width":r.width,"height":r.height}
+            if in_viewport(rect,width,height,16):
+                (reads if read else ranks).append(rect)
+        if len(reads) != expected_count or len(ranks) != expected_count:
+            return None
+        pairs = list(zip(sorted(reads,key=lambda r:r["y"]), sorted(ranks,key=lambda r:r["y"])))
+        if not all(a["x"]+a["width"] <= b["x"]+2 and a["y"] < b["y"]+b["height"]
+                   and b["y"] < a["y"]+a["height"] for a,b in pairs):
+            return None
+        return pairs
+    checks.setdefault("format_suite_table_separation", []).append({
+        "window":[width,height],"rows":wait(observed,"Measured read and rank cells overlap or are not fully visible",5)})
+
+
 def navigate(name, reverse=False):
     # Geometry is checked after each actual Tab/Shift+Tab focus change,
     # including buttons passed through en route to the named target.
@@ -470,6 +504,11 @@ try:
         assert not has("Start conversion") and not has("Choose destination…")
         assert hashlib.sha256(invalid_source.read_bytes()).hexdigest() == invalid_hash
         screenshot("desktop-inspection-error.png")
+        assert has("this file could not be opened") and not has("failed to fill whole buffer")
+        press("Show technical details")
+        wait(lambda: has("failed to fill whole buffer"), "Original native inspection error hidden")
+        press("Hide technical details")
+        wait(lambda: not has("failed to fill whole buffer"), "Raw native error did not collapse")
         checks["inspection_error_recovery"] = True
         press("Open source…")
         dialog("Open source", source)
@@ -545,6 +584,11 @@ try:
         press("Benchmark queries")
         wait(lambda: has("Query benchmark complete: 6 of 6 workloads verified"), "Representative query benchmark failed", 45)
         wait(lambda: has("Representative query benchmark"), "Query-only results panel missing")
+        assert has("Count / stats:") and has("First page:") and has("Games:")
+        assert not has("Previous conversion") and not has("Verified conversion:"), "Prior conversion crowded current query result"
+        press("Show technical details")
+        wait(lambda: has("Previous conversion") and has("Verified conversion:"), "Previous receipt missing from disclosure")
+        press("Hide technical details")
         checks["keyboard_query_benchmark"] = True
         screenshot("desktop-query-benchmark.png")
         # Actual bundled standalone MIT helper, selected from the app's
@@ -555,6 +599,9 @@ try:
         brett = directory / "verified-cbh-folder"
         dialog("Choose new verified Brett output folder name", brett)
         wait(lambda: has("Brett writer Completed; exact portable verification passed."), "Brett GUI writer did not complete", 45)
+        assert has("Output created. Choose a new destination") and not has("Cannot start: Destination already exists"), "Old completed route collision obscured new Brett result"
+        assert disabled_button("Start conversion"), "Completed prior destination became writable"
+        assert has("Output: verified-cbh-folder")
         result = json.loads(subprocess.check_output([str(cli), "--json", "verify-brett-write", str(si4_source), str(brett), "--destination-format", "cbh"], text=True))
         assert result["logical"]["equal"] and result["logical"]["source_records"] == 1
         checks["keyboard_brett_writer"] = True
@@ -797,16 +844,19 @@ try:
             wait(lambda: has(f"Text size {percent}%"), "Failed to restore default scale")
         navigate("Show comparison evidence")
         assert_format_summary_visible()
+        assert_table_measurements_separate(2)
         screenshot("desktop-format-suite-summary-100.png")
         xdo("windowsize", main_window, 1380, 920)
         wait(lambda: window_size() == (1380, 920), "Wide comparison window not settled")
         navigate("Show comparison evidence")
         assert_format_summary_visible()
+        assert_table_measurements_separate(2)
         screenshot("desktop-format-suite-wide.png")
         press("Dark appearance")
         wait(lambda: has("Light appearance"), "Compare dark appearance missing")
         navigate("Show comparison evidence")
         assert_format_summary_visible()
+        assert_table_measurements_separate(2)
         screenshot("desktop-format-suite-wide-dark.png")
         xdo("windowsize", main_window, 760, 820)
         wait(lambda: window_size() == (760, 820), "Narrow comparison results not settled")
@@ -817,6 +867,38 @@ try:
         wait(lambda: has("Dark appearance"), "Compare light appearance not restored")
         xdo("windowsize", main_window, 1160, 820)
         wait(lambda: window_size() == (1160, 820), "Default comparison window not restored")
+        # Actual five-format authored corpus through the very same native UI,
+        # exposing maximum comparison table width and all query lane columns.
+        press("Change settings")
+        wait(lambda: has("Start format benchmark") and has("format-suite.pgn"), "Change settings did not restore source and setup")
+        for label in ("Compare SCID4", "Compare CBH (Brett)", "Compare 2CBH (Brett)"):
+            press(label)
+            wait(lambda label=label: selected_format(label), f"Missing selected format {label}")
+        press("Start format benchmark")
+        wait(lambda: all(has(name + " — Verified") for name in ("PGN", "PlyByte", "SCID4", "ChessBase CBH", "ChessBase 2CBH")), "Five strict format lanes not verified", 90)
+        assert hashlib.sha256(suite_source.read_bytes()).hexdigest() == suite_hash
+        assert not list(suite_scratch.iterdir())
+        xdo("windowsize", main_window, 1380, 920)
+        wait(lambda: window_size()==(1380,920), "Five-format wide result not settled")
+        navigate("Show comparison evidence")
+        assert_table_measurements_separate(5)
+        screenshot("desktop-format-suite-five.png")
+        # Real manual scrolling reveals the query result table, independently
+        # timed and not ranked; this is visual evidence, not a fake mockup.
+        xdo("mousemove", "--window", main_window, 800, 740)
+        xdo("click", "--repeat", 5, 5)
+        time.sleep(.35)
+        screenshot("desktop-format-suite-five-queries.png")
+        five_receipt = directory / "five-formats.json"
+        press("Save comparison receipt…")
+        dialog("Save comparison receipt", five_receipt)
+        wait(lambda: has("Comparison receipt saved.") and five_receipt.is_file(), "Five-format receipt missing")
+        five = json.loads(five_receipt.read_text(encoding="utf-8"))
+        assert five["selected_records"] == 2 and five["source_sha256"] == suite_hash and five["source_unchanged"] and five["scratch_cleaned"]
+        assert len(five["lanes"]) == 5 and all(lane["status"] == "valid" and lane["read_status"] == "valid" and lane["logical_sha256"] == five["canonical_sha256"] for lane in five["lanes"])
+        checks["format_suite_five_verified"] = True
+        xdo("windowsize", main_window, 1160, 820)
+        wait(lambda: window_size()==(1160,820), "Default window not restored after five-format suite")
         press("Convert")
         wait(lambda: has("Start conversion") and has("Cancellation fixture"), "Conversion workspace was not preserved")
         checks["format_suite_mode_preserved"] = True
