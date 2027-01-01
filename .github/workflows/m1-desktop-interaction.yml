@@ -41,6 +41,11 @@ jobs:
           sha256sum plybridge plybridge-desktop brett-format-driver > SHA256SUMS
           find brett-notices -type f -exec sha256sum {} + >> SHA256SUMS
           sha256sum -c SHA256SUMS
+      - name: Desktop presentation and focus unit tests
+        run: |
+          set -o pipefail
+          mkdir -p results/extended
+          cargo +1.100.1 test --locked -p plybridge-desktop 2>&1 | tee results/extended/desktop-unit-tests.log
       - name: Extended keyboard and native chooser qualification
         run: |
           mkdir -p results/extended
