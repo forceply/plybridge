@@ -601,13 +601,41 @@ try:
         wait(lambda: has("Synthetic White 01 — Synthetic Black 01"), "Full selected player names missing")
         wait(lambda: any(n["role"] == "label" and n["name"] == "Training round 01 — long event name for complete preview metadata" for n in nodes()), "Full selected event label missing")
         assert "Source game preview" in focused(), "Selected game details moved keyboard focus"
+        assert_focus_visible("Source game preview", 16)
         screenshot("desktop-preview-selected.png")
         key("Down")
         wait(lambda: has("Synthetic White 02 — Synthetic Black 02"), "Selected preview did not track next row")
         assert not has("Synthetic White 01 — Synthetic Black 01")
+        assert_focus_visible("Source game preview", 16)
         key("Escape")
         wait(lambda: not has("Synthetic White 02 — Synthetic Black 02"), "Clearing preview selection left stale details")
+        assert_focus_visible("Source game preview", 16)
+        # Check the same actual selection after a user-requested narrow and
+        # enlarged-text reflow, not only at default size. Keep the table
+        # itself in view as its surrounding details appear and disappear.
+        xdo("windowsize", main_window, 760, 820)
+        wait(lambda: window_size() == (760, 820), "Narrow preview window not settled")
+        for percent in (125, 150, 175, 200):
+            press("Larger text")
+            wait(lambda: has(f"Text size {percent}%"), f"Preview text size {percent}% did not settle")
+        navigate("Source game preview")
+        key("Down")
+        wait(lambda: has("Synthetic White 01 — Synthetic Black 01"), "Enlarged/narrow selected preview missing")
+        assert_focus_visible("Source game preview", 16)
+        screenshot("desktop-preview-selected-narrow-200.png")
+        key("Down")
+        wait(lambda: has("Synthetic White 02 — Synthetic Black 02"), "Enlarged selected preview did not advance")
+        assert_focus_visible("Source game preview", 16)
+        key("Escape")
+        wait(lambda: not has("Synthetic White 02 — Synthetic Black 02"), "Enlarged selection did not clear")
+        assert_focus_visible("Source game preview", 16)
+        for percent in (175, 150, 125, 100):
+            press("Smaller text")
+            wait(lambda: has(f"Text size {percent}%"), f"Preview text size {percent}% did not restore")
+        xdo("windowsize", main_window, 1160, 820)
+        wait(lambda: window_size() == (1160, 820), "Preview default window not restored")
         checks["selected_preview_full_text"] = True
+        checks["selected_preview_narrow_200"] = True
         assert hashlib.sha256(populated.read_bytes()).hexdigest() == populated_hash
         checks["populated_real_game_preview"] = True
         # Select the fresh SCID folder destination in the same real workspace.

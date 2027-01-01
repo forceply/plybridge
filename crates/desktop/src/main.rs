@@ -161,8 +161,9 @@ impl Workspace {
         let table = cx.new(|cx| TableState::new(Games::default(), window, cx).row_selectable(true));
         // The table keeps native row selection and keyboard navigation. Refresh
         // only the surrounding view when the selected record changes.
-        cx.subscribe(&table, |_, _, event, cx| {
+        cx.subscribe(&table, |this, _, event, cx| {
             if matches!(event, TableEvent::SelectRow(_) | TableEvent::ClearSelection) {
+                this.focus_reveal.selection_reflow();
                 cx.notify();
             }
         })
@@ -2311,10 +2312,16 @@ impl Render for Workspace {
             {
                 preview = preview.child(
                     div()
-                        .id("preview-selected-game")
+                        .id(("preview-selected-game", row))
                         .v_flex()
                         .gap_1()
+                        .w_full()
                         .min_w_0()
+                        .max_h(px(112. * scale))
+                        // Malformed or unusually long metadata cannot push
+                        // the table/actions arbitrarily far down. The exact
+                        // text remains in the scrollable panel and AX cells.
+                        .overflow_y_scroll()
                         .child(
                             Label::new(format!(
                                 "{} — {}",

@@ -41,6 +41,14 @@ impl FocusReveal {
         }
     }
 
+    /// A user-driven table selection can change the surrounding detail
+    /// panel's height without changing focus. Reveal that same table once
+    /// after layout, just as for a user-requested text-size reflow. Ordinary
+    /// repaint and manual wheel scrolling still never reset this gate.
+    pub(crate) fn selection_reflow(&self) {
+        *self.handled.borrow_mut() = None;
+    }
+
     pub(crate) fn wrap(&self, child: impl IntoElement) -> FocusedElement {
         FocusedElement {
             child: child.into_any_element(),

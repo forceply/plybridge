@@ -27,6 +27,6 @@ The desktop SHALL expose current status, validation, benchmark lane admission, p
 
 #### Scenario: Long preview metadata and cancelled output
 - **WHEN** the user selects a preview row using the native table keyboard or pointer navigation
-- **THEN** complete player names and event text are available inline without shifting keyboard focus or opening a dialog
+- **THEN** complete player names and event text are available inline without shifting keyboard focus or opening a dialog, in a height-bounded scrollable detail area that keeps the selected table reachable at narrow widths and 200% text
 - **AND** a cancelled partial conversion does not imply verified zero losses; observed nonzero losses, cleanup warnings and residue remain visible
 - **AND** resting dark-theme input controls retain discernible borders without changing the native focus presentation
