@@ -28,6 +28,9 @@ jobs:
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_RELEASE_DEBUG: '0'
+      # The source inventory deliberately refuses any untracked files.
+      # Python's test imports must not create checkout-local bytecode.
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
