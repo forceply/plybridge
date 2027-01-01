@@ -1,8 +1,8 @@
 - [x] Identify actual native and hosted visual defects, review official visual references, define product scope.
 - [x] Qualify prior format comparison candidate's actual native folder selection and preserve its immutable checkpoint (69211d5; actual extended Linux 53095159206 passed all 29 checks including source identity, folder selection, 100/200% summary geometry and keyboard focus). Native Windows ARM scratch-monitor failure is tracked separately; this is not a full release acceptance.
-- [ ] Audit locked GPUI component semantics, produce coherent responsive shell, real semantic toolbar/segmented modes and source-first empty state.
-- [ ] Implement inspected source data workspace, adaptive output inspector, route/running/result states, concise contextual warnings and evidence.
-- [ ] Implement comparison entry/resources/result grid/details in same shell; preserve exact core semantics and explicit fidelity/profile scope.
+- [x] Audit locked GPUI component semantics, implement responsive native semantic Toolbar and scalable mode toggles and source-first empty state; exact native compile/Clippy passed.
+- [x] Implement inspected source data workspace, adaptive output inspector, route/running/result states, concise contextual warnings and evidence (actual screenshot acceptance pending below).
+- [x] Implement comparison entry/resources/result grid/details in same shell; preserve exact core semantics and explicit fidelity/profile scope (actual screenshot acceptance pending below).
 - [ ] Diagnose and qualify actual Mac content accessibility; no titlebar-only or virtual Linux proxy acceptance.
 - [ ] Update actual native keyboard/chooser/focus harness for real new semantic roles; preserve all current correctness gates.
 - [ ] Capture and critically evaluate each reachable state, ordinary/narrow, 100/200%, light/dark, actual native app and public hosted evidence. Iterate genuine visual issues.
