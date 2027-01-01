@@ -74,6 +74,7 @@ jobs:
           # Populate exact runner-native metadata dependencies not needed by
           # the optimized release build; keep the inventory itself offline.
           cargo +1.100.1 fetch --locked --target "$TARGET"
+          cargo +1.100.1 metadata --locked --format-version 1 --filter-platform "$TARGET" > /dev/null
           python scripts/preview/license-inventory.py --target "$TARGET" --output results/application-notices
           python scripts/m1/brett-notices.py drivers/brett results/brett-notices
       - name: Create native review archive only

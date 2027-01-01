@@ -114,6 +114,6 @@ if __name__ == "__main__":
     report = verify_archive(args.output.resolve(), args.extract.resolve())
     # Absolute paths must be used only for this runner's smoke command, never
     # included in distributable evidence. Keep the package receipt portable.
-    portable = {**report, "entrypoints": json.loads((args.output / "package-evidence.json").read_text())["entrypoints"]}
+    portable = {**report, "entrypoints": json.loads((args.output / "package-evidence.json").read_text(encoding="utf-8"))["entrypoints"]}
     (args.output / "archive-readback.json").write_text(json.dumps(portable, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(portable, indent=2))

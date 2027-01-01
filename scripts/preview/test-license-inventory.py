@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 import tarfile
 import tempfile
 import subprocess
+import sys
 import unittest
 
 spec = importlib.util.spec_from_file_location("license_inventory", Path(__file__).with_name("license-inventory.py"))
@@ -14,6 +15,16 @@ spec.loader.exec_module(inventory)
 
 
 class InventorySafetyTests(unittest.TestCase):
+    def test_subprocess_metadata_decodes_utf8_strictly(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            expected = "\u0394\u6a19\u2019"
+            code = "import sys; sys.stdout.buffer.write(" + repr(expected.encode("utf-8")) + ")"
+            self.assertEqual(inventory.run(sys.executable, "-c", code, cwd=root), expected)
+            code = "import sys; sys.stdout.buffer.write(bytes([0x81]))"
+            with self.assertRaises(UnicodeDecodeError):
+                inventory.run(sys.executable, "-c", code, cwd=root)
+
     def test_workspace_revision_clean_nested_and_dirty(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name).resolve()
@@ -124,6 +135,24 @@ class InventorySafetyTests(unittest.TestCase):
         self.assertTrue(provenance["source_archive_byte_identical_to_registry"])
         with self.assertRaisesRegex(ValueError, "does not match"):
             inventory.apply_exact_debian_source_notice(root, package, {**source, "archive_sha256": "0" * 64}, {}, False)
+
+    def test_objc2_historical_clarification_respects_exact_pinned_grant(self):
+        root = Path(__file__).resolve().parents[2]
+        grants = inventory.historical_objc2_grants(root)
+        self.assertEqual(len(grants), 19)
+        grant = next(x for x in grants.values() if x["name"] == "block2")
+        package = {"name": grant["name"], "version": grant["version"], "license": grant["spdx"]}
+        pinned = root / "scripts/preview/license-evidence/madsmtm--objc2" / grant["vcs_commit"] / "LICENSE.md"
+        found = {"grant/Cargo.toml": (b"exact already verified", {}),
+                 "upstream/LICENSE.md": (pinned.read_bytes(), {})}
+        vcs = {"git": {"sha1": grant["vcs_commit"], "dirty": False}}
+        self.assertTrue(inventory.apply_historical_objc2_grant(root, package, grant, vcs, found))
+        self.assertTrue(any("LICENSE-MIT.txt" in x for x in found))
+        self.assertFalse(any("LICENSE-APACHE.txt" in x or "LICENSE-ZLIB.txt" in x for x in found))
+        with self.assertRaisesRegex(ValueError, "exact publisher grant"):
+            inventory.apply_historical_objc2_grant(root, {**package, "license": "Apache-2.0"}, grant, vcs, found)
+        with self.assertRaisesRegex(ValueError, "scope/SDK caveat"):
+            inventory.apply_historical_objc2_grant(root, package, grant, vcs, {"grant/Cargo.toml": (b"exact", {})})
 
     def test_canonical_grants_select_only_explicit_apache_option(self):
         root = Path(__file__).resolve().parents[2]

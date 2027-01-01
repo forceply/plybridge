@@ -11,7 +11,7 @@ out = Path(sys.argv[2]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 meta = json.loads(subprocess.check_output(
     ["cargo", "+1.100.1", "metadata", "--locked", "--format-version", "1", "--manifest-path", str(root / "Cargo.toml")],
-    text=True,
+    encoding="utf-8", errors="strict",
 ))
 report = []
 for package in sorted(meta["packages"], key=lambda p: (p["name"], p["version"])):
@@ -37,7 +37,7 @@ for package in sorted(meta["packages"], key=lambda p: (p["name"], p["version"]))
     }:
         # Both published crates omit the workspace-root MIT license. Their
         # exact registry VCS receipt points at this same upstream commit.
-        vcs = json.loads((src / ".cargo_vcs_info.json").read_text())
+        vcs = json.loads((src / ".cargo_vcs_info.json").read_text(encoding="utf-8"))
         commit = "1d8a04d1510071931132ce11e988ced0d41807c8"
         file = root / "dependency-notices" / "cozy-chess-MIT.txt"
         digest = "c842e98d11e9c162fd785d273ecf0fdde064d3d01472861ac59ffe0242e02c56"
@@ -60,5 +60,5 @@ for package in sorted(meta["packages"], key=lambda p: (p["name"], p["version"]))
     report.append({"name": package["name"], "version": package["version"],
                    "license": package.get("license"), "source": package.get("source"),
                    "license_provenance": fallback, "files": files})
-(out / "packages.json").write_text(json.dumps(report, indent=2) + "\n")
+(out / "packages.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
 print(f"Preserved complete package license files for {len(report)} exact standalone driver packages.")

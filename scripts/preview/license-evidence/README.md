@@ -35,3 +35,24 @@ The audit is target-specific, complete only on successful creation of
 `packages.json` and `source-manifest.json`. Missing evidence, archive
 checksum mismatch, and ambiguous identities fail closed. It does not claim
 legal advice or system-library/standalone helper license coverage.
+
+## objc2 macOS dependency licensing
+
+For the older MIT-only revisions, preserve the complete exact repository-root
+LICENSE.txt with Steven Sheldon copyright. For 19 newer packages whose
+exact registry VCS commit contains only LICENSE.md (a pointer to license
+terms), preserve that exact declaration including its Apple SDK derivation
+caveat, the exact registry Cargo.toml grant and the historical complete MIT
+text. In addition, preserve the maintainer's explicit later missing-license
+text correction at ee9a7ada2131f5944b8750428e265c15632f2a19: the complete MIT
+terms and Mads Marquart copyright, plus Apache/Zlib texts only for packages
+expressly granting those options. The latter packages select Apache-2.0.
+
+Official discussion https://github.com/madsmtm/objc2/issues/826 confirms that
+old crate versions remain licensed as stated in their package license field;
+the corrective commit adds full license terms and updates links, not the
+scope of the grants. The maintainer explicitly does not guarantee that all
+copyright holders are covered. The historical files are not represented as
+having been present at the earlier exact registry commit. This records all
+identified actual legal texts and the upstream qualifications, not a legal
+opinion or a claim that Apple SDK terms have been resolved.

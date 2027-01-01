@@ -51,7 +51,7 @@ def sha_file(path):
 
 
 def run(*args, cwd):
-    return subprocess.check_output(args, cwd=cwd, text=True, stderr=subprocess.PIPE).strip()
+    return subprocess.check_output(args, cwd=cwd, encoding="utf-8", errors="strict", stderr=subprocess.PIPE).strip()
 
 
 def safe_relative(value):
@@ -385,7 +385,7 @@ def load_overrides(root):
     path = root / "scripts/preview/license-evidence/overrides.json"
     if not path.is_file():
         return {}
-    obj = json.loads(path.read_text())
+    obj = json.loads(path.read_text(encoding="utf-8"))
     out = {}
     for item in obj:
         key = (item["name"], item["version"], item["source"], item["archive_sha256"])
@@ -400,7 +400,7 @@ def canonical_grants(root):
     if not path.is_file():
         return {}
     out = {}
-    for item in json.loads(path.read_text()):
+    for item in json.loads(path.read_text(encoding="utf-8")):
         key = (item["name"], item["version"], item["source"], item["archive_sha256"])
         if key in out:
             raise ValueError("duplicate canonical-license publisher grant")
@@ -480,6 +480,79 @@ def apply_overrides(root, package, source_info, vcs, overrides, found, primary):
                 raise ValueError("upstream primary license appears incomplete")
             primary = True
     return primary
+
+
+def historical_objc2_grants(root):
+    path = root / "scripts/preview/license-evidence/historical-objc2-clarifications.json"
+    if not path.is_file():
+        return {}
+    result = {}
+    for item in json.loads(path.read_text(encoding="utf-8")):
+        key = (item["name"], item["version"], item["source"], item["archive_sha256"])
+        if key in result or item["source"] != REGISTRY:
+            raise ValueError("duplicate or nonregistry objc2 grant")
+        expected = {"MIT": "MIT", "Zlib OR Apache-2.0 OR MIT": "Apache-2.0"}
+        if expected.get(item["spdx"]) != item["chosen_license"]:
+            raise ValueError("objc2 chosen license not expressly granted")
+        result[key] = item
+    return result
+
+
+def apply_historical_objc2_grant(root, package, grant, vcs, found):
+    """Preserve pinned publisher grant plus authentic earlier/later legal terms.
+
+    The later upstream correction added full texts without changing the
+    license choices. Explicitly label history; never present it as legal
+    text that was physically in the exact prior release.
+    """
+    if (package.get("license") != grant["spdx"] or "grant/Cargo.toml" not in found
+            or not vcs or vcs.get("git", {}).get("sha1") != grant["vcs_commit"]
+            or vcs.get("git", {}).get("dirty")):
+        raise ValueError("objc2 clarification does not match exact publisher grant")
+    pinned = found.get("upstream/LICENSE.md")
+    if not pinned or sha(pinned[0]) != "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54":
+        raise ValueError("missing exact objc2 pinned licensing scope/SDK caveat")
+    files = [
+        ("4fc083f1c6d6784577e38b0ee8dbd344481e2fd2", "LICENSE.txt",
+         "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+         "earlier-upstream-original-mit-attribution"),
+        ("ee9a7ada2131f5944b8750428e265c15632f2a19", "LICENSE-MIT.txt",
+         "f6a2e783669a0dd7a2c3b8a4f76db40ae49033e66e1bdc30f3aa25fe5577b070",
+         "later-upstream-missing-license-text-correction"),
+        ("ee9a7ada2131f5944b8750428e265c15632f2a19", "LICENSE.md",
+         "e489d07e5496be274efcbeaa31ce7267779e3fe3fbf2d6195d74750d7e9ac288",
+         "later-upstream-missing-license-text-correction")
+    ]
+    if grant["chosen_license"] == "Apache-2.0":
+        files.extend([
+            ("ee9a7ada2131f5944b8750428e265c15632f2a19", "LICENSE-APACHE.txt",
+             "0c9a5f6fe28e27015e12506ffe58c9e007cead169af9670ec15c1df0d14e4f2a",
+             "later-upstream-missing-license-text-correction"),
+            ("ee9a7ada2131f5944b8750428e265c15632f2a19", "LICENSE-ZLIB.txt",
+             "fced3e7fedc235fa83ed0108b0df74d86b435d06436356f46917a903cbadd80a",
+             "later-upstream-missing-license-text-correction"),
+        ])
+    evidence = root / "scripts/preview/license-evidence/madsmtm--objc2"
+    for revision, name, checksum, kind in files:
+        path = evidence / revision / name
+        if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(evidence):
+            raise ValueError("missing authentic objc2 historic legal text")
+        data = path.read_bytes()
+        if sha(data) != checksum or not primary_complete(data):
+            raise ValueError("objc2 historic legal text integrity failure")
+        check_text(data, name)
+        output = f"history/{revision}/{name}"
+        if output in found:
+            raise ValueError("duplicate historic objc2 notice output")
+        found[output] = (data, {
+            "kind": kind, "git_commit": revision,
+            "url": f"https://raw.githubusercontent.com/madsmtm/objc2/{revision}/{name}",
+            "not_an_exact_version_package_file": True,
+            "chosen_license": grant["chosen_license"],
+            "clarification_url": "https://github.com/madsmtm/objc2/issues/826",
+            "reason": "Maintainer confirmed prior versions' declared licenses and separately corrected omitted license texts. Original historical MIT notice is also preserved. Not an assertion that every possible copyright holder is listed or that Apple SDK terms are resolved.",
+        })
+    return True
 
 
 def apply_exact_debian_source_notice(root, package, source_info, found, primary):
@@ -565,7 +638,7 @@ def inventory(root, output, target, cargo_home, toolchain):
     if output.exists() or output.is_symlink():
         raise ValueError("inventory output path must not exist")
     lock_entries = {}
-    for package in tomllib.loads((root / "Cargo.lock").read_text())["package"]:
+    for package in tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))["package"]:
         key = lock_key(package)
         if key in lock_entries:
             raise ValueError(f"duplicate lock package identity: {key[:2]}")
@@ -584,6 +657,7 @@ def inventory(root, output, target, cargo_home, toolchain):
     extra = sorted(public_package_id(reachable[pid]) for pid in set(reachable) - exact)
     overrides = load_overrides(root)
     canonical = canonical_grants(root)
+    historical = historical_objc2_grants(root)
     problems, staged, packages, sources, total = [], [], [], [], 0
     for pid in sorted(exact):
         package = reachable[pid]
@@ -595,10 +669,14 @@ def inventory(root, output, target, cargo_home, toolchain):
             if lock is None:
                 raise ValueError("exact identity missing from Cargo.lock")
             source = package.get("source")
-            grant = canonical.get((name, version, source, lock.get("checksum")))
+            key = (name, version, source, lock.get("checksum"))
+            grant = canonical.get(key)
+            historical_grant = historical.get(key)
+            if grant is not None and historical_grant is not None:
+                raise ValueError("conflicting publisher grant evidence")
             if source == REGISTRY:
                 found, primary, vcs, source_info = collect_archive(
-                    package, lock.get("checksum"), cargo_home, grant
+                    package, lock.get("checksum"), cargo_home, grant or historical_grant
                 )
             elif source and source.startswith("git+"):
                 found, primary, vcs, source_info = collect_git(package, source, root)
@@ -610,6 +688,9 @@ def inventory(root, output, target, cargo_home, toolchain):
             if grant is not None:
                 primary = apply_canonical_grant(root, package, grant, found)
                 source_info["documented_license_choice"] = grant["chosen_license"]
+            if historical_grant is not None:
+                primary = apply_historical_objc2_grant(root, package, historical_grant, vcs, found)
+                source_info["documented_license_choice"] = historical_grant["chosen_license"]
             primary = apply_exact_debian_source_notice(root, package, source_info, found, primary)
             if not found or not primary:
                 raise ValueError("no complete package primary license text; exact pinned official evidence required")
@@ -665,7 +746,7 @@ def inventory(root, output, target, cargo_home, toolchain):
         "sources": sources,
         "disclaimer": "Registry checksums verified against cached .crate; metadata features may be broader than compiler units. System libraries and separately built MIT helper require separate inventory.",
     }
-    (output / "source-manifest.json").write_text(json.dumps(source_manifest, indent=2) + "\n")
+    (output / "source-manifest.json").write_text(json.dumps(source_manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
     # Completion marker written last. Packager must reject partial or missing inventories.
     packages_manifest = {
         "schema_version": 1, "target": target, "source_git_commit": revision,
@@ -674,7 +755,7 @@ def inventory(root, output, target, cargo_home, toolchain):
         "source_manifest_sha256": sha_file(output / "source-manifest.json"),
         "packages": packages,
     }
-    (output / "packages.json").write_text(json.dumps(packages_manifest, indent=2) + "\n")
+    (output / "packages.json").write_text(json.dumps(packages_manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"Preserved {len(staged)} exact legal-text files for {len(packages)} app packages ({target}).")
 
 
