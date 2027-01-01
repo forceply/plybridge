@@ -414,7 +414,7 @@ try:
         # A real recognized extension with an invalid native body must produce
         # a recoverable inspection error, not a fake empty or usable preview.
         invalid_source = directory / "invalid.pbyte"
-        invalid_source.write_bytes(b"Not a PlyByte database.\n")
+        invalid_source.write_bytes(b"\x00\xffinvalid native database\x00")
         invalid_hash = hashlib.sha256(invalid_source.read_bytes()).hexdigest()
         press("Open source…")
         dialog("Open source", invalid_source)
