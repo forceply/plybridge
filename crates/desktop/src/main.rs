@@ -3,9 +3,13 @@
     windows_subsystem = "windows"
 )]
 use gpui_kit::component::button::*;
+use gpui_kit::component::empty::Empty;
 use gpui_kit::component::label::Label;
 use gpui_kit::component::live_region::LiveRegion;
+use gpui_kit::component::progress::Progress;
 use gpui_kit::component::table::{Column, DataTable, TableDelegate, TableState};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::toolbar::{Toolbar, ToolbarGroup};
 use gpui_kit::component::*;
 use gpui_kit::*;
 use plybridge_conversion as core;
@@ -21,7 +25,7 @@ use std::{
 };
 
 #[derive(Default)]
-struct Games(Vec<core::Preview>, u32);
+struct Games(Vec<core::Preview>, u32, u32);
 impl Games {
     fn cell(&self, row: usize, col: usize) -> String {
         let Some(r) = self.0.get(row) else {
@@ -47,9 +51,14 @@ impl TableDelegate for Games {
     }
     fn column(&self, column: usize, _: &App) -> Column {
         let name = ["Game", "White", "Black", "Event", "Result", "Plies"][column];
-        Column::new(name, name).width(px([72., 192., 192., 328., 144., 72.][column]
-            * self.1.max(100) as f32
-            / 100.))
+        // Distribute the real workspace width, preserving a minimum
+        // readable six-column table. Only the table itself scrolls if the
+        // enlarged content cannot fit; the route controls never do.
+        let width = self.2.max(640) as f32;
+        let fraction = [0.085, 0.21, 0.21, 0.26, 0.145, 0.09][column];
+        Column::new(name, name).width(px(
+            (width * fraction).round() * self.1.max(100) as f32 / 100.
+        ))
     }
     fn render_th(
         &mut self,
@@ -643,91 +652,128 @@ impl Render for Workspace {
                     .to_string_lossy()
                     .into_owned()
             });
-        let header = div()
-            .h_flex()
-            .flex_wrap()
-            .justify_between()
-            .items_center()
-            .gap_2()
-            .child(
-                Label::new("PlyBridge")
-                    .text_2xl()
-                    .line_height(rems(1.8))
+        // The locked segmented TabBar has fixed 20–36px outer and
+        // 16–28px inner heights even with Size::Size. At 200% it clips
+        // enlarged type. Preserve native Toolbar accessibility and its
+        // keyboard navigation with scalable, explicitly toggled mode buttons.
+        let mode_group = ToolbarGroup::new("workspace-modes")
+            .label("Workspace")
+            .gap_1()
+            .rounded_lg()
+            .p_1()
+            .bg(cx.theme().muted)
+            .content(
+                reveal.wrap(
+                    Button::new("mode-convert")
+                        .label("Convert")
+                        .h(control_height)
+                        .ghost()
+                        .selected(self.mode == WorkspaceMode::Convert)
+                        .toggled(self.mode == WorkspaceMode::Convert)
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.switch_mode(WorkspaceMode::Convert, w, cx)
+                        })),
+                ),
+            )
+            .content(
+                reveal.wrap(
+                    Button::new("mode-compare")
+                        .label("Compare formats")
+                        .h(control_height)
+                        .ghost()
+                        .selected(self.mode == WorkspaceMode::Compare)
+                        .toggled(self.mode == WorkspaceMode::Compare)
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.switch_mode(WorkspaceMode::Compare, w, cx)
+                        })),
+                ),
+            );
+        let presentation = ToolbarGroup::new("workspace-presentation")
+            .label("View options")
+            .gap_1()
+            .content(
+                reveal.wrap(
+                    Button::new("smaller")
+                        .icon(IconName::Minus)
+                        .ghost()
+                        .accessibility_label("Smaller text")
+                        .tooltip("Smaller text")
+                        .h(control_height)
+                        .w(control_height)
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.set_scale(this.scale.saturating_sub(25), w, cx);
+                        })),
+                ),
+            )
+            .content(
+                Label::new(format!("Text size {}%", self.scale))
+                    .id("workspace-text-size")
                     .font_semibold(),
             )
-            .child(
-                div()
-                    .h_flex()
-                    .min_w_0()
-                    .max_w_full()
-                    .flex_wrap()
-                    .gap_2()
-                    .items_center()
-                    .child(Label::new(format!("Text size {}%", self.scale)))
-                    .child(
-                        reveal.wrap(
-                            Button::new("smaller")
-                                .label("Smaller text")
-                                .h(control_height)
-                                .on_click(cx.listener(|this, _, w, cx| {
-                                    this.set_scale(this.scale.saturating_sub(25), w, cx);
-                                })),
-                        ),
-                    )
-                    .child(
-                        reveal.wrap(
-                            Button::new("larger")
-                                .label("Larger text")
-                                .h(control_height)
-                                .on_click(cx.listener(|this, _, w, cx| {
-                                    this.set_scale(this.scale + 25, w, cx);
-                                })),
-                        ),
-                    )
-                    .child(
-                        reveal.wrap(
-                            Button::new("appearance")
-                                .label(if self.dark {
-                                    "Light appearance"
-                                } else {
-                                    "Dark appearance"
-                                })
-                                .h(control_height)
-                                .on_click(cx.listener(|this, _, w, cx| {
-                                    this.dark = !this.dark;
-                                    Theme::change(
-                                        if this.dark {
-                                            ThemeMode::Dark
-                                        } else {
-                                            ThemeMode::Light
-                                        },
-                                        Some(w),
-                                        cx,
-                                    );
-                                    this.set_scale(this.scale, w, cx);
-                                })),
-                        ),
-                    ),
-            );
-        let tabs = div().h_flex().flex_wrap().gap_2().children(
-            [
-                (WorkspaceMode::Convert, "mode-convert", "Convert"),
-                (WorkspaceMode::Compare, "mode-compare", "Compare formats"),
-            ]
-            .map(|(mode, id, label)| {
+            .content(
                 reveal.wrap(
-                    Button::new(id)
-                        .label(label)
+                    Button::new("larger")
+                        .icon(IconName::Plus)
+                        .ghost()
+                        .accessibility_label("Larger text")
+                        .tooltip("Larger text")
                         .h(control_height)
-                        .selected(self.mode == mode)
-                        .toggled(self.mode == mode)
-                        .disabled(busy)
-                        .on_click(cx.listener(move |this, _, w, cx| this.switch_mode(mode, w, cx))),
-                )
-            }),
-        );
+                        .w(control_height)
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.set_scale(this.scale + 25, w, cx);
+                        })),
+                ),
+            )
+            .content(div().w_px().h(px(28. * scale)).bg(cx.theme().border).mx_1())
+            .content(
+                reveal.wrap(
+                    Button::new("appearance")
+                        .icon(if self.dark {
+                            IconName::Sun
+                        } else {
+                            IconName::Moon
+                        })
+                        .ghost()
+                        .h(control_height)
+                        .w(control_height)
+                        .accessibility_label(if self.dark {
+                            "Light appearance"
+                        } else {
+                            "Dark appearance"
+                        })
+                        .tooltip(if self.dark {
+                            "Light appearance"
+                        } else {
+                            "Dark appearance"
+                        })
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.dark = !this.dark;
+                            Theme::change(
+                                if this.dark {
+                                    ThemeMode::Dark
+                                } else {
+                                    ThemeMode::Light
+                                },
+                                Some(w),
+                                cx,
+                            );
+                            this.set_scale(this.scale, w, cx);
+                        })),
+                ),
+            );
+        let header = Toolbar::new("workspace-toolbar")
+            .p_0()
+            .gap_2()
+            .w_full()
+            .flex_wrap()
+            .justify_between()
+            .content(mode_group)
+            .content(presentation);
         let source_button = Button::new("source")
             .label("Open source…")
+            .icon(IconName::FolderOpen)
             .large()
             .h(control_height)
             .track_focus(&self.source_focus)
@@ -755,12 +801,19 @@ impl Render for Workspace {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&reveal.scroll)
-            .p_5()
+            .p_4()
             .gap_3()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(header)
-            .child(tabs);
+            .child(
+                div()
+                    .id("workspace-toolbar-surface")
+                    .w_full()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .pb_3()
+                    .child(header),
+            );
         if self.mode == WorkspaceMode::Compare {
             return root
                 .child(self.render_format_suite(window, cx))
@@ -769,50 +822,134 @@ impl Render for Workspace {
         // A real empty/inspection/error state, not a disabled conversion form.
         // The same named source action and focus handle survive state changes.
         let Some(info) = &self.inspection else {
-            let mut welcome = div().v_flex().w_full().max_w(px(660. * scale))
-                .p_6().gap_4().rounded_lg().border_1().border_color(cx.theme().border)
-                .bg(cx.theme().muted)
-                .child(Label::new("Convert chess databases").text_2xl().line_height(rems(1.8)).font_semibold())
-                .child(Label::new("Choose a local database to inspect and convert."))
-                .child(reveal.wrap(source_button.primary().h(px(64. * scale)).w_full()))
-                .child(Label::new("PGN · PlyByte · ChessBase · SCID").font_semibold())
-                .child(Label::new("Files stay on your device. Outputs are verified without replacing existing files."));
-            if self.source.is_some() {
+            let has_source = self.source.is_some();
+            let mut welcome = Empty::new()
+                .flex_none()
+                .items_start()
+                .justify_start()
+                .text_left()
+                .p_4()
+                .gap_3()
+                .max_w(px(760. * scale))
+                .child(
+                    div()
+                        .h_flex()
+                        .items_start()
+                        .gap_3()
+                        .child(
+                            div()
+                                .size(px(52. * scale))
+                                .rounded_lg()
+                                .bg(cx.theme().muted)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Icon::new(IconName::FolderOpen).size(px(28. * scale))),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .v_flex()
+                                .gap_1()
+                                .child(
+                                    Label::new("Convert chess databases")
+                                        .id("convert-empty-title")
+                                        .text_2xl()
+                                        .line_height(rems(1.8))
+                                        .font_semibold(),
+                                )
+                                .child(
+                                    Label::new("Choose a database to convert.")
+                                        .id("convert-empty-subtitle"),
+                                ),
+                        ),
+                );
+            if has_source {
                 welcome = welcome
-                    .child(Label::new(source_label).font_semibold())
+                    .child(
+                        Label::new(source_label)
+                            .id("convert-empty-source-name")
+                            .font_semibold(),
+                    )
                     .child(
                         LiveRegion::new("conversion-status", self.status.clone()).font_semibold(),
                     );
             }
             if busy {
-                welcome = welcome.child(
-                    reveal.wrap(
-                        Button::new("cancel")
-                            .label("Cancel operation")
-                            .h(control_height)
-                            .track_focus(&self.operation_focus)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(c) = &this.cancel {
-                                    c.cancel();
-                                    this.status = "Cancellation requested…".into();
-                                    cx.notify();
-                                }
-                            })),
-                    ),
-                );
+                welcome = welcome
+                    .child(
+                        Progress::new("inspection-progress")
+                            .loading(true)
+                            .accessibility_label("Inspecting database")
+                            .with_size(gpui_kit::component::Size::Size(px(6. * scale))),
+                    )
+                    .child(
+                        reveal.wrap(
+                            Button::new("cancel")
+                                .label("Cancel operation")
+                                .h(control_height)
+                                .track_focus(&self.operation_focus)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(c) = &this.cancel {
+                                        c.cancel();
+                                        this.status = "Cancellation requested…".into();
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                    );
+            } else {
+                welcome = welcome.child(reveal.wrap(source_button.primary().h(px(48. * scale))));
             }
+            let formats = div()
+                .id("empty-format-scope")
+                .v_flex()
+                .gap_2()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .pt_3()
+                .child(Label::new("Supported formats").font_semibold())
+                .child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(Tag::secondary().child(Label::new("PGN").id("empty-pgn")))
+                        .child(Tag::secondary().child(Label::new("PlyByte").id("empty-plybyte")))
+                        .child(Tag::secondary().child(Label::new("ChessBase").id("empty-cbh")))
+                        .child(Tag::secondary().child(Label::new("SCID").id("empty-scid"))),
+                )
+                .child(Label::new("Files stay on your device.").id("empty-local-privacy"))
+                .child(
+                    Label::new("Outputs are verified without replacing existing files.")
+                        .id("empty-verification"),
+                );
             return root
                 .child(
                     div()
-                        .flex_1()
-                        .min_h(px(360. * scale))
+                        .id("convert-empty-workspace")
                         .v_flex()
-                        .items_center()
-                        .justify_center()
-                        .child(welcome),
+                        .items_start()
+                        .gap_3()
+                        .child(welcome.child(formats)),
                 )
                 .into_any_element();
         };
+        let wide = window.viewport_size().width >= px(1080. * scale);
+        let content_width = (window.viewport_size().width.as_f32() / scale - 44.).max(0.);
+        let base_table_width = (if wide {
+            content_width * 0.62
+        } else {
+            content_width
+        } - 24.)
+            .max(640.)
+            .round() as u32;
+        if self.table.read(cx).delegate().2 != base_table_width {
+            self.table.update(cx, |table, cx| {
+                table.delegate_mut().2 = base_table_width;
+                table.refresh(cx);
+            });
+        }
         let source_format_name = match info.driver.format {
             core::Format::Pgn => "PGN",
             core::Format::PlyByte => "PlyByte",
@@ -1075,31 +1212,38 @@ impl Render for Workspace {
                 r.source_coverage.metadata_incomplete_records
             )));
         }
-        let mut actions = div().h_flex().flex_wrap().items_center().gap_2();
+        let mut primary_action = div().v_flex().gap_2();
         if busy {
-            actions = actions.child(
-                reveal.wrap(
-                    Button::new("cancel")
-                        .label("Cancel operation")
-                        .h(control_height)
-                        .track_focus(&self.operation_focus)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(c) = &this.cancel {
-                                c.cancel();
-                                this.status = "Cancellation requested…".into();
-                                cx.notify();
-                            }
-                        })),
-                ),
-            );
+            primary_action = primary_action
+                .child(
+                    Progress::new("conversion-progress")
+                        .loading(true)
+                        .with_size(gpui_kit::component::Size::Size(px(6. * scale)))
+                        .accessibility_label("Operation in progress"),
+                )
+                .child(
+                    reveal.wrap(
+                        Button::new("cancel")
+                            .label("Cancel operation")
+                            .h(control_height)
+                            .track_focus(&self.operation_focus)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(c) = &this.cancel {
+                                    c.cancel();
+                                    this.status = "Cancellation requested…".into();
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+                );
         } else {
-            actions = actions.child(
+            primary_action = primary_action.child(
                 reveal.wrap(
                     Button::new("convert")
                         .label("Start conversion")
                         .large()
                         .h(px(52. * scale))
-                        .min_w(px(206. * scale))
+                        .w_full()
                         .track_focus(&self.operation_focus)
                         .primary()
                         // Keep the real action disabled for invalid or already-created destinations.
@@ -1109,6 +1253,7 @@ impl Render for Workspace {
                 ),
             );
         }
+        let mut actions = div().h_flex().flex_wrap().items_center().gap_2();
         if !busy {
             actions = actions.child(
                 reveal.wrap(
@@ -1345,16 +1490,11 @@ impl Render for Workspace {
             );
         }
         let border = cx.theme().border;
-        let card = || {
-            div()
-                .v_flex()
-                .gap_2()
-                .p_4()
-                .rounded_lg()
-                .border_1()
-                .border_color(border)
-        };
-        let mut source_card = card()
+        // Source identity is the main document header, not another form card.
+        let mut source_card = div()
+            .id("source-document")
+            .v_flex()
+            .gap_2()
             .child(
                 div()
                     .h_flex()
@@ -1363,27 +1503,57 @@ impl Render for Workspace {
                     .items_center()
                     .justify_between()
                     .child(
-                        Label::new("1. Source")
-                            .text_xl()
-                            .line_height(rems(1.6))
-                            .font_semibold(),
+                        div()
+                            .h_flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap_2()
+                            .child(Icon::new(IconName::FolderOpen).size(px(25. * scale)))
+                            .child(
+                                Label::new(source_label)
+                                    .id("source-document-name")
+                                    .text_xl()
+                                    .line_height(rems(1.6))
+                                    .font_semibold()
+                                    .min_w_0(),
+                            ),
                     )
                     .child(reveal.wrap(source_button)),
             )
-            .child(Label::new(source_label).font_semibold())
-            .child(Label::new(source_info));
+            .child(div().h_flex().flex_wrap().items_center().gap_2().child(
+                Tag::secondary().child(Label::new(source_info).id("source-document-format")),
+            ));
         if let Some(folder) = self
             .source
             .as_ref()
             .and_then(|p| p.parent())
             .and_then(|p| p.file_name())
         {
-            source_card = source_card
-                .child(Label::new(format!("Folder: {}", folder.to_string_lossy())).min_w_0());
+            source_card = source_card.child(
+                Label::new(format!("Folder: {}", folder.to_string_lossy()))
+                    .id("source-document-folder")
+                    .text_sm()
+                    .min_w_0(),
+            );
         }
         for (index, warning) in info.warnings.iter().enumerate() {
-            source_card =
-                source_card.child(Label::new(warning.clone()).id(("source-warning", index)));
+            source_card = source_card.child(
+                div()
+                    .id(("source-warning-row", index))
+                    .h_flex()
+                    .items_start()
+                    .gap_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(border)
+                    .p_2()
+                    .child(Icon::new(IconName::TriangleAlert).size(px(20. * scale)))
+                    .child(
+                        Label::new(warning.clone())
+                            .id(("source-warning", index))
+                            .min_w_0(),
+                    ),
+            );
         }
         let source_format = info.driver.format;
         let mut formats = div().h_flex().flex_wrap().gap_2();
@@ -1400,6 +1570,7 @@ impl Render for Workspace {
                     Button::new(id)
                         .label(label)
                         .h(control_height)
+                        .when(self.target == format, |b| b.icon(IconName::Check))
                         .selected(self.target == format)
                         .toggled(self.target == format)
                         .disabled(busy)
@@ -1418,9 +1589,13 @@ impl Render for Workspace {
                 ),
             );
         }
-        let mut destination_card = card()
+        let mut destination_card = div()
+            .id("destination-inspector")
+            .v_flex()
+            .gap_3()
             .child(
-                Label::new("2. Destination")
+                Label::new("Destination")
+                    .id("destination-heading")
                     .text_xl()
                     .line_height(rems(1.6))
                     .font_semibold(),
@@ -1493,12 +1668,33 @@ impl Render for Workspace {
                         }
                     })))));
         }
-        destination_card = destination_card.child(Label::new(match self.policy {
+        let fidelity_text = match self.policy {
             core::Policy::Strict => "Fidelity: Strict",
             core::Policy::DropEntityIds => "Fidelity: Allow native entity ID loss",
-            core::Policy::NativeProjection => "Fidelity: Native playable projection; inactive slots and unsupported metadata may be omitted.",
-            core::Policy::Scid4PortableProjection => "Fidelity: SCID portable projection; native-only metadata/IDs and excluded slots are counted.",
-        }));
+            core::Policy::NativeProjection => "Fidelity: Native playable projection",
+            core::Policy::Scid4PortableProjection => "Fidelity: SCID portable projection",
+        };
+        destination_card = destination_card.child(if self.policy == core::Policy::Strict {
+            Tag::secondary().child(Label::new(fidelity_text).id("fidelity-status"))
+        } else {
+            Tag::warning().child(Label::new(fidelity_text).id("fidelity-status"))
+        });
+        if self.policy != core::Policy::Strict {
+            let caution = match self.policy {
+                core::Policy::DropEntityIds => {
+                    "Native entity IDs may be omitted; losses are counted."
+                }
+                core::Policy::NativeProjection => {
+                    "Inactive slots and unsupported metadata may be omitted; losses are counted."
+                }
+                core::Policy::Scid4PortableProjection => {
+                    "Native-only metadata, IDs and excluded slots are counted."
+                }
+                core::Policy::Strict => unreachable!(),
+            };
+            destination_card =
+                destination_card.child(Label::new(caution).id("fidelity-active-warning"));
+        }
         if can_loss {
             destination_card = destination_card.child(
                 reveal.wrap(
@@ -1549,97 +1745,203 @@ impl Render for Workspace {
                 destination_card = destination_card.child(Label::new(explanation));
             }
         }
-        let route = if window.viewport_size().width >= px(980. * scale) {
-            div()
-                .h_flex()
-                .gap_3()
-                .items_start()
-                .child(source_card.flex_1().min_w_0())
-                .child(destination_card.flex_1().min_w_0())
-        } else {
-            div()
-                .v_flex()
-                .gap_3()
-                .child(source_card.w_full())
-                .child(destination_card.w_full())
-        };
-        let mut content = root.child(route).child(
-            card()
-                .bg(cx.theme().muted)
-                .child(
-                    Label::new("3. Conversion and verification")
-                        .text_xl()
-                        .line_height(rems(1.6))
-                        .font_semibold(),
-                )
-                .child(actions)
-                .child(LiveRegion::new("conversion-status", self.status.clone()).font_semibold()),
-        );
-        if self.receipt.is_some()
-            || self.brett_receipt.is_some()
-            || self.benchmark_report.is_some()
-            || self.query_benchmark_report.is_some()
+        let status = LiveRegion::new("conversion-status", self.status.clone()).font_semibold();
+        let mut inspector = div()
+            .id("route-inspector")
+            .v_flex()
+            .gap_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(border)
+            .bg(cx.theme().muted)
+            .p_3()
+            .child(destination_card)
+            .child(div().w_full().h_px().bg(border))
+            .child(primary_action)
+            .child(status);
+        if !busy
+            && self.destination.is_some()
+            && self.receipt.is_none()
+            && let Err(error) = self.preflight()
+            && !self.status.contains(&error.to_string())
         {
-            content = content.child(
-                card()
+            inspector = inspector
+                .child(Label::new(format!("Cannot start: {error}")).id("route-preflight-error"));
+        }
+        if !busy {
+            inspector = inspector.child(
+                div()
+                    .id("convert-secondary-actions")
+                    .v_flex()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(border)
+                    .pt_3()
                     .child(
-                        Label::new("Results")
-                            .text_xl()
-                            .line_height(rems(1.6))
+                        Label::new("Tools")
+                            .id("convert-tools-title")
                             .font_semibold(),
                     )
-                    .child(details),
+                    .child(actions),
             );
         }
+        let technical_button = reveal.wrap(
+            Button::new("technical-details")
+                .label(if self.show_details {
+                    "Hide technical details"
+                } else {
+                    "Show technical details"
+                })
+                .h(control_height)
+                .aria_expanded(self.show_details)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_details = !this.show_details;
+                    cx.notify();
+                })),
+        );
+        inspector = inspector.child(technical_button);
+        if self.show_details {
+            inspector = inspector.child(technical);
+        }
+        let mut result = div()
+            .id("convert-outcome")
+            .v_flex()
+            .gap_2()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(border)
+            .child(
+                Label::new("Results")
+                    .id("convert-results-heading")
+                    .text_xl()
+                    .line_height(rems(1.6))
+                    .font_semibold(),
+            );
+        if let Some(receipt) = &self.receipt {
+            let verified = receipt.outcome == core::Outcome::Completed
+                && receipt.verification.as_ref().is_some_and(|v| v.equal);
+            let (tag, title) = if verified {
+                (Tag::success(), "Verified")
+            } else if receipt.outcome == core::Outcome::Cancelled {
+                (Tag::secondary(), "Cancelled")
+            } else {
+                (Tag::danger(), "Not published")
+            };
+            result = result.child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        tag.child(
+                            Label::new(title)
+                                .id("convert-result-status")
+                                .font_semibold(),
+                        ),
+                    )
+                    .child(
+                        Label::new(format!(
+                            "{} lost fields · {} excluded records",
+                            receipt.losses.fields, receipt.losses.records
+                        ))
+                        .id("convert-result-loss"),
+                    ),
+            );
+        }
+        result = result.child(details);
+        let has_result = !busy
+            && (self.receipt.is_some()
+                || self.brett_receipt.is_some()
+                || self.benchmark_report.is_some()
+                || self.query_benchmark_report.is_some());
         let shown = info.preview.len();
         let preview_title = if info.preview_complete {
             format!("Game preview · {shown} records")
         } else {
             format!("Game preview · first {shown} records")
         };
-        let mut preview = card().child(
-            Label::new(preview_title)
-                .text_xl()
-                .line_height(rems(1.6))
-                .font_semibold(),
-        );
+        let mut preview = div()
+            .id("source-preview-pane")
+            .v_flex()
+            .gap_2()
+            .w_full()
+            .child(
+                Label::new(preview_title)
+                    .id("source-preview-heading")
+                    .font_semibold(),
+            );
         if shown == 0 {
-            preview = preview.child(Label::new("No playable records in the inspected preview."));
-        } else {
-            // Fit the actual preview rows, up to eight; the native table keeps
-            // its own scrolling for larger previews and at enlarged text.
-            let height = px((46. + shown.min(8) as f32 * 38.) * scale);
             preview = preview.child(
-                div().h(height).w_full().child(
-                    reveal.wrap(
-                        DataTable::new(&self.table)
-                            .with_size(gpui_kit::component::Size::Size(px(38. * scale)))
-                            .accessibility_label("Source game preview")
-                            .stripe(true),
+                Label::new("No playable records in the inspected preview.")
+                    .id("source-preview-empty"),
+            );
+        } else {
+            // Occupy the useful work area with actual rows, not a huge empty
+            // table. The preview's independent native scroll keeps the outer
+            // route controls accessible; long names retain full AX labels.
+            let row_height = 38. * scale;
+            let available =
+                (window.viewport_size().height.as_f32() - 220. * scale).max(3. * row_height);
+            let wanted = (46. * scale + shown as f32 * row_height).min(available);
+            let height = px(wanted.max(46. * scale + row_height));
+            preview = preview.child(
+                div()
+                    .id("preview-table-frame")
+                    .h(height)
+                    .w_full()
+                    .min_w_0()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(border)
+                    .child(
+                        reveal.wrap(
+                            DataTable::new(&self.table)
+                                .with_size(gpui_kit::component::Size::Size(px(row_height)))
+                                .accessibility_label("Source game preview")
+                                .stripe(true),
+                        ),
                     ),
-                ),
             );
         }
-        content = content.child(
-            reveal.wrap(
-                Button::new("technical-details")
-                    .label(if self.show_details {
-                        "Hide technical details"
-                    } else {
-                        "Show technical details"
-                    })
-                    .h(control_height)
-                    .aria_expanded(self.show_details)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_details = !this.show_details;
-                        cx.notify();
-                    })),
-            ),
-        );
-        if self.show_details {
-            content = content.child(technical);
+        if wide {
+            let mut main = div()
+                .id("convert-main-pane")
+                .v_flex()
+                .gap_3()
+                .min_w_0()
+                .w(relative(0.62))
+                .flex_shrink_0()
+                .child(source_card);
+            if has_result {
+                main = main.child(result);
+            }
+            let main = main.child(preview);
+            root.child(
+                div()
+                    .id("convert-workspace-split")
+                    .h_flex()
+                    .items_start()
+                    .gap_3()
+                    .w_full()
+                    .child(main)
+                    .child(inspector.min_w_0().flex_1()),
+            )
+            .into_any_element()
+        } else {
+            let mut main = div()
+                .id("convert-workspace-stack")
+                .v_flex()
+                .gap_3()
+                .w_full()
+                .child(source_card)
+                .child(inspector.w_full());
+            if has_result {
+                main = main.child(result);
+            }
+            root.child(main.child(preview)).into_any_element()
         }
-        content.child(preview).into_any_element()
     }
 }
 fn main() {
