@@ -5,13 +5,20 @@ on:
   pull_request:
     paths: ['crates/**', 'Cargo.toml', 'Cargo.lock', 'scripts/m1/cli-smoke.py', 'scripts/m1/desktop-smoke.py', 'drivers/brett/**', 'scripts/m1/brett-notices.py', '.github/workflows/m1-product.yml']
   workflow_dispatch:
+    inputs:
+      preview_candidate_sha:
+        description: 'Optional exact reviewed commit; run only nonpublishing native review preview'
+        required: false
+        default: ''
+        type: string
 permissions:
   contents: read
 concurrency:
-  group: m1-product-${{ github.ref }}-${{ github.sha }}
+  group: m1-product-${{ github.ref }}-${{ github.sha }}-${{ github.event_name == 'workflow_dispatch' && inputs.preview_candidate_sha != '' && 'preview' || 'ordinary' }}
   cancel-in-progress: true
 jobs:
   product:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.preview_candidate_sha == '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -86,3 +93,11 @@ jobs:
           name: m1-${{ matrix.os }}
           path: results/m1/
           retention-days: 30
+
+  preview:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.preview_candidate_sha != '' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-preview-package.yml
+    with:
+      candidate_sha: ${{ inputs.preview_candidate_sha }}
