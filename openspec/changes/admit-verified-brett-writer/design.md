@@ -6,3 +6,5 @@ Classic CBH exactly seven regular family siblings; modern 0x26 2CBH exactly four
 
 ## Publication
 Use existing audited platform-specific no-replace directory rename. Synchronize regular staged files and directory before commit; OS durability sync warning after successful publication is not rollback. Existing/raced destination remains unchanged, owned staging removed or explicitly reported.
+
+A live-child observation may see an enumerated temporary companion disappear during the standalone writer's atomic rename. Only that leaf `NotFound` may be treated as absent for the live poll. Missing stage root, reparse/special entries, other errors and count/size violations fail closed. After child exit, every observation is strict and the complete native independent family/digest and no-replace checks are unchanged. Windows hosted qualification repeats actual all-family writes to detect this nondeterministic handoff race.

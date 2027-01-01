@@ -377,7 +377,19 @@ impl Drop for RunningChild {
     }
 }
 
-fn monitor_dir(path: &Path) -> Result<u64> {
+/// An independently executing writer may atomically rename an enumerated
+/// temporary companion before the polling thread reads its metadata. Only a
+/// vanished, already enumerated leaf in a live-child observation is absent;
+/// all other errors (and every final scan) remain strict.
+fn monitored_leaf(path: &Path, child_running: bool) -> Result<Option<Metadata>> {
+    match path.symlink_metadata() {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if child_running && error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn monitor_dir(path: &Path, child_running: bool) -> Result<u64> {
     if !regular(&path.symlink_metadata()?, true) {
         return Err(fail("Writer stage directory changed"));
     }
@@ -386,7 +398,10 @@ fn monitor_dir(path: &Path) -> Result<u64> {
         if i >= MAX_FILES {
             return Err(fail("Writer created too many stage files"));
         }
-        let meta = e?.path().symlink_metadata()?;
+        let leaf = e?.path();
+        let Some(meta) = monitored_leaf(&leaf, child_running)? else {
+            continue;
+        };
         if !regular(&meta, false) {
             return Err(fail("Writer created a non-regular stage entry"));
         }
@@ -424,18 +439,15 @@ fn run_writer(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(log_file));
-    let mut running = RunningChild(Some(command.spawn()?));
+    let mut running =
+        RunningChild(Some(command.spawn().map_err(|e| {
+            fail(format!("Cannot start standalone Brett writer: {e}"))
+        })?));
     let start = Instant::now();
     loop {
         cancel.check()?;
         if start.elapsed() > MAX_WALL {
             return Err(fail("Brett writer exceeded 10-minute bound"));
-        }
-        let bytes = monitor_dir(output)?
-            .checked_add(monitor_dir(scratch)?)
-            .ok_or_else(|| fail("Stage size overflow"))?;
-        if bytes > MAX_OUTPUT || log.metadata()?.len() > MAX_STDERR {
-            return Err(fail("Brett writer exceeded stage or diagnostics bound"));
         }
         if let Some(status) = running.0.as_mut().expect("child live").try_wait()? {
             running.0.take();
@@ -450,14 +462,31 @@ fn run_writer(
                 message.push_str(diagnostic.trim());
                 return Err(fail(message));
             }
-            if monitor_dir(output)?
-                .checked_add(monitor_dir(scratch)?)
-                .is_none_or(|n| n > MAX_OUTPUT)
-                || log.metadata()?.len() > MAX_STDERR
-            {
+            // The child has exited: no ignored missing leaf, full strict
+            // resource scan, then the independent complete-family readback.
+            let bytes = monitor_dir(output, false)
+                .map_err(|e| fail(format!("Brett final output scan: {e}")))?
+                .checked_add(
+                    monitor_dir(scratch, false)
+                        .map_err(|e| fail(format!("Brett final scratch scan: {e}")))?,
+                )
+                .ok_or_else(|| fail("Stage size overflow"))?;
+            if bytes > MAX_OUTPUT || log.metadata()?.len() > MAX_STDERR {
                 return Err(fail("Brett writer exceeded stage or diagnostics bound"));
             }
             return Ok(());
+        }
+        // Only within the live observation window may an enumerated leaf
+        // disappear via the writer's atomic temporary-to-companion rename.
+        let bytes = monitor_dir(output, true)
+            .map_err(|e| fail(format!("Brett live output scan: {e}")))?
+            .checked_add(
+                monitor_dir(scratch, true)
+                    .map_err(|e| fail(format!("Brett live scratch scan: {e}")))?,
+            )
+            .ok_or_else(|| fail("Stage size overflow"))?;
+        if bytes > MAX_OUTPUT || log.metadata()?.len() > MAX_STDERR {
+            return Err(fail("Brett writer exceeded stage or diagnostics bound"));
         }
         thread::sleep(Duration::from_millis(10));
     }
@@ -622,4 +651,42 @@ pub fn export_brett_receipt(path: &Path, receipt: &BrettWriteReceipt) -> Result<
     out.persist_noclobber(path)
         .map_err(|e| fail(e.error.to_string()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod monitor_tests {
+    use super::*;
+
+    #[test]
+    fn enumerated_leaf_renamed_during_live_scan_is_not_a_final_exception() {
+        let dir = tempfile::tempdir().unwrap();
+        let temporary = dir.path().join("database.cbh.tmp");
+        let final_member = dir.path().join("database.cbh");
+        fs::write(&temporary, b"temporary companion").unwrap();
+        let enumerated = fs::read_dir(dir.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(enumerated, temporary);
+        fs::rename(&temporary, &final_member).unwrap();
+        assert!(monitored_leaf(&enumerated, true).unwrap().is_none());
+        assert!(monitored_leaf(&enumerated, false).is_err());
+        assert_eq!(
+            monitor_dir(dir.path(), false).unwrap(),
+            b"temporary companion".len() as u64
+        );
+        assert!(monitor_dir(&dir.path().join("missing-stage"), true).is_err());
+        fs::create_dir(dir.path().join("unexpected-subdir")).unwrap();
+        assert!(monitor_dir(dir.path(), true).is_err());
+        assert!(monitor_dir(dir.path(), false).is_err());
+        #[cfg(unix)]
+        {
+            fs::remove_dir(dir.path().join("unexpected-subdir")).unwrap();
+            std::os::unix::fs::symlink(&final_member, dir.path().join("unexpected-link")).unwrap();
+            assert!(monitor_dir(dir.path(), true).is_err());
+            assert!(monitor_dir(dir.path(), false).is_err());
+        }
+    }
 }

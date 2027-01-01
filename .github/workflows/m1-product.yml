@@ -67,6 +67,15 @@ jobs:
           if [ "${{ runner.os }}" = Windows ]; then helper="$(cygpath -m "$helper.exe")"; fi
           export PLYBRIDGE_TEST_BRETT="$helper"
           cargo +1.100.1 test --locked -p plybridge-conversion -p plybridge-cli
+      - name: Repeat actual Windows fresh-family writer qualification
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          export PLYBRIDGE_TEST_BRETT="$(cygpath -m "$PWD/drivers/brett/target/release/brett-format-driver.exe")"
+          for attempt in $(seq 1 10); do
+            echo "Independent fresh-family attempt $attempt"
+            cargo +1.100.1 test --locked -p plybridge-conversion --test brett_write actual_isolated_brett_output_all_three_and_rich_refusal -- --exact
+          done
       - run: cargo +1.100.1 build --locked -p plybridge-cli
       - name: Real CLI round trip
         shell: bash
