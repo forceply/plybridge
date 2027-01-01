@@ -128,6 +128,7 @@ struct Workspace {
     suite_receipt_focus: FocusHandle,
     source: Option<PathBuf>,
     destination: Option<PathBuf>,
+    completed_route: Option<PathBuf>,
     inspection: Option<core::Inspection>,
     receipt: Option<core::Receipt>,
     brett_receipt: Option<core::BrettWriteReceipt>,
@@ -166,6 +167,7 @@ impl Workspace {
             suite_receipt_focus: cx.focus_handle(),
             source: None,
             destination: None,
+            completed_route: None,
             inspection: None,
             receipt: None,
             brett_receipt: None,
@@ -216,6 +218,7 @@ impl Workspace {
         }
         self.source = Some(path.clone());
         self.destination = None;
+        self.completed_route = None;
         self.inspection = None;
         self.receipt = None;
         self.brett_receipt = None;
@@ -281,6 +284,8 @@ impl Workspace {
         };
         self.receipt = None;
         self.brett_receipt = None;
+        self.benchmark_report = None;
+        self.query_benchmark_report = None;
         let cbtool = self.cbtool.clone();
         self.status = if cbtool.is_some() {
             "Starting independent CBTool conversion…"
@@ -557,6 +562,11 @@ impl Workspace {
                                     },
                                     receipt.losses.fields
                                 );
+                                if receipt.outcome == core::Outcome::Completed
+                                    && receipt.verification.as_ref().is_some_and(|v| v.equal)
+                                {
+                                    this.completed_route = Some(receipt.plan.destination.clone());
+                                }
                                 this.receipt = Some(*receipt);
                             }
                             Finished::BrettWrite(receipt) => {
@@ -829,9 +839,12 @@ impl Render for Workspace {
                 .items_start()
                 .justify_start()
                 .text_left()
-                .p_4()
-                .gap_3()
-                .max_w(px(760. * scale))
+                .w_full()
+                .max_w(px(620. * scale))
+                .rounded_lg()
+                .bg(cx.theme().muted)
+                .p_5()
+                .gap_4()
                 .child(
                     div()
                         .h_flex()
@@ -873,8 +886,37 @@ impl Render for Workspace {
                             .font_semibold(),
                     )
                     .child(
-                        LiveRegion::new("conversion-status", self.status.clone()).font_semibold(),
+                        LiveRegion::new(
+                            "conversion-status",
+                            if self.status.starts_with("Inspection failed:") {
+                                "Inspection failed: this file could not be opened. Choose another source.".to_owned()
+                            } else {
+                                self.status.clone()
+                            },
+                        ).font_semibold(),
                     );
+                if self.status.starts_with("Inspection failed:") {
+                    welcome = welcome.child(
+                        reveal.wrap(
+                            Button::new("inspection-error-details")
+                                .label(if self.show_details {
+                                    "Hide technical details"
+                                } else {
+                                    "Show technical details"
+                                })
+                                .h(control_height)
+                                .aria_expanded(self.show_details)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.show_details = !this.show_details;
+                                    cx.notify();
+                                })),
+                        ),
+                    );
+                    if self.show_details {
+                        welcome = welcome
+                            .child(Label::new(self.status.clone()).id("inspection-error-reason"));
+                    }
+                }
             }
             if busy {
                 welcome = welcome
@@ -906,6 +948,7 @@ impl Render for Workspace {
                 .id("empty-format-scope")
                 .v_flex()
                 .gap_2()
+                .w_full()
                 .border_t_1()
                 .border_color(cx.theme().border)
                 .pt_3()
@@ -946,7 +989,11 @@ impl Render for Workspace {
                     div()
                         .id("convert-empty-workspace")
                         .v_flex()
-                        .items_start()
+                        .w_full()
+                        .items_center()
+                        .pt(px(
+                            (window.viewport_size().height.as_f32() * 0.10).min(64. * scale)
+                        ))
                         .gap_3()
                         .child(welcome.child(formats)),
                 )
@@ -1023,6 +1070,8 @@ impl Render for Workspace {
             technical = technical
                 .child(Label::new(format!("Output: {message}")).id(("destination-detail", index)));
         }
+        let newer_benchmark =
+            self.benchmark_report.is_some() || self.query_benchmark_report.is_some();
         let mut details = div().v_flex().gap_2();
         if let Some(r) = &self.receipt {
             if let Some(e) = &r.external_execution {
@@ -1057,25 +1106,55 @@ impl Render for Workspace {
             }
         }
         if let Some(r) = &self.brett_receipt {
-            details = details.child(
+            let mut brett_summary = div().id("brett-summary").v_flex().gap_1().child(
                 Label::new(format!(
-                    "Brett writer {:?} · {:.3} s · {}",
+                    "Brett writer {:?} · {:.3} s",
                     r.outcome,
-                    r.elapsed_ms as f64 / 1000.,
-                    r.plan.destination.display()
+                    r.elapsed_ms as f64 / 1000.
                 ))
                 .font_semibold(),
             );
+            brett_summary = brett_summary.child(
+                Label::new(format!(
+                    "Output: {}",
+                    r.plan.destination.file_name().map_or_else(
+                        || r.plan.destination.display().to_string(),
+                        |name| name.to_string_lossy().into_owned(),
+                    )
+                ))
+                .id("brett-result-output"),
+            );
+            technical = technical.child(
+                Label::new(format!("Brett output: {}", r.plan.destination.display(),))
+                    .id("brett-output-path"),
+            );
             if let Some(v) = &r.verification {
-                details = details.child(Label::new(format!(
+                brett_summary = brett_summary.child(Label::new(format!(
                     "{} verified games · {} members · {} bytes · {} permitted source losses",
                     v.logical.destination_records,
                     v.family_members.len(),
                     v.family_bytes,
                     v.logical.permitted_losses.fields
                 )));
-                details = details.child(Label::new(format!("Target-native normalization: {} fields · limited metadata: {} records · relocated text: {} · omitted symbol roles: {}",
+                if v.target_normalizations.fields != 0
+                    || v.target_coverage.metadata_incomplete_records != 0
+                    || v.target_coverage.relocated_text != 0
+                    || v.target_coverage.symbol_roles_omitted != 0
+                {
+                    brett_summary = brett_summary.child(
+                        Label::new(
+                            "Target-native metadata differs; exact coverage in technical details.",
+                        )
+                        .id("brett-coverage-note"),
+                    );
+                }
+                technical = technical.child(Label::new(format!("Target-native normalization: {} fields · limited metadata: {} records · relocated text: {} · omitted symbol roles: {}",
                     v.target_normalizations.fields,v.target_coverage.metadata_incomplete_records,v.target_coverage.relocated_text,v.target_coverage.symbol_roles_omitted)));
+            }
+            if newer_benchmark {
+                technical = technical.child(brett_summary);
+            } else {
+                details = details.child(brett_summary);
             }
             for (i, message) in r.errors.iter().chain(&r.warnings).enumerate() {
                 details =
@@ -1177,41 +1256,85 @@ impl Render for Workspace {
                     r.config.since_year
                 )));
             }
+            let mut queries = div()
+                .id("query-benchmark-rows")
+                .v_flex()
+                .border_1()
+                .border_color(cx.theme().border)
+                .rounded_md();
             for (i, c) in r.cases.iter().enumerate() {
-                let measured = match (
-                    c.median_count_or_statistics_seconds,
-                    c.median_first_page_seconds,
-                ) {
-                    (Some(a), Some(b)) => format!(
-                        "{} games · count/stats {:.1} ms · first page {:.1} ms",
-                        c.observed_count.unwrap_or_default(),
-                        a * 1000.,
-                        b * 1000.
-                    ),
-                    _ => "Not measured".into(),
+                let status = match c.status {
+                    core::BenchmarkStatus::Valid => "Verified",
+                    core::BenchmarkStatus::Scoped => "Verified projection",
+                    core::BenchmarkStatus::Invalid => "Invalid",
+                    core::BenchmarkStatus::Unavailable => "Unavailable",
                 };
-                details = details.child(
-                    Label::new(format!(
-                        "{} · {} · {}{}",
-                        c.operation,
-                        match c.status {
-                            core::BenchmarkStatus::Valid => "Verified",
-                            core::BenchmarkStatus::Scoped => "Verified projection",
-                            core::BenchmarkStatus::Invalid => "Invalid",
-                            core::BenchmarkStatus::Unavailable => "Unavailable",
-                        },
-                        measured,
-                        c.reason
-                            .as_ref()
-                            .map(|r| format!(" · {r}"))
-                            .unwrap_or_default()
-                    ))
-                    .id(("query-benchmark-case", i)),
+                let tag = match c.status {
+                    core::BenchmarkStatus::Valid => Tag::success(),
+                    core::BenchmarkStatus::Scoped => Tag::warning(),
+                    core::BenchmarkStatus::Invalid => Tag::danger(),
+                    core::BenchmarkStatus::Unavailable => Tag::secondary(),
+                };
+                let mut row = div()
+                    .id(("query-benchmark-row", i))
+                    .v_flex()
+                    .gap_1()
+                    .p_2()
+                    .when(i > 0, |row| {
+                        row.border_t_1().border_color(cx.theme().border)
+                    })
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .justify_between()
+                            .items_center()
+                            .child(
+                                Label::new(c.operation.clone())
+                                    .id(("query-benchmark-case", i))
+                                    .font_semibold(),
+                            )
+                            .child(
+                                tag.text_base()
+                                    .child(Label::new(status).id(("query-benchmark-status", i))),
+                            ),
+                    );
+                let count = c
+                    .observed_count
+                    .map_or_else(|| "—".into(), |n| n.to_string());
+                let count_time = c
+                    .median_count_or_statistics_seconds
+                    .map_or_else(|| "—".into(), |s| format!("{:.1} ms", s * 1000.));
+                let page_time = c
+                    .median_first_page_seconds
+                    .map_or_else(|| "—".into(), |s| format!("{:.1} ms", s * 1000.));
+                row = row.child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .gap_3()
+                        .child(
+                            Label::new(format!("Games: {count}")).id(("query-benchmark-count", i)),
+                        )
+                        .child(
+                            Label::new(format!("Count / stats: {count_time}"))
+                                .id(("query-benchmark-count-time", i)),
+                        )
+                        .child(
+                            Label::new(format!("First page: {page_time}"))
+                                .id(("query-benchmark-page-time", i)),
+                        ),
                 );
+                if let Some(reason) = &c.reason {
+                    row = row.child(Label::new(reason.clone()).id(("query-benchmark-reason", i)));
+                }
+                queries = queries.child(row);
             }
+            details = details.child(queries);
         }
         if let Some(r) = &self.receipt {
-            details = details.child(Label::new(format!(
+            let previous = div().v_flex().gap_1().child(Label::new(format!(
                 "{}: {:.3} s · {} records",
                 match (r.outcome, r.verification.as_ref().is_some_and(|v| v.equal)) {
                     (core::Outcome::Completed, true) => "Verified conversion",
@@ -1221,13 +1344,29 @@ impl Render for Workspace {
                 r.elapsed_ms as f64 / 1000.,
                 r.written_records
             )));
-            details = details.child(Label::new(format!(
+            let previous = previous.child(Label::new(format!(
                 "Source slots: {} · deleted: {} · nonplayable: {} · metadata coverage limited: {}",
                 r.source_coverage.slots,
                 r.source_coverage.deleted,
                 r.source_coverage.nonplayable,
                 r.source_coverage.metadata_incomplete_records
             )));
+            if newer_benchmark {
+                technical = technical.child(
+                    div()
+                        .id("previous-conversion")
+                        .v_flex()
+                        .gap_1()
+                        .child(Label::new("Previous conversion").font_semibold())
+                        .child(Label::new(format!(
+                            "{} lost fields · {} excluded records",
+                            r.losses.fields, r.losses.records
+                        )))
+                        .child(previous),
+                );
+            } else {
+                details = details.child(previous);
+            }
         }
         let mut primary_action = div().v_flex().gap_2();
         if busy {
@@ -1512,6 +1651,10 @@ impl Render for Workspace {
             .id("source-document")
             .v_flex()
             .gap_2()
+            .p_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(border)
             .child(
                 div()
                     .h_flex()
@@ -1591,7 +1734,7 @@ impl Render for Workspace {
                     Button::new(id)
                         .label(label)
                         .h(control_height)
-                        .when(self.target == format, |b| b.icon(IconName::Check))
+                        .when(self.target == format, |b| b.primary().icon(IconName::Check))
                         .selected(self.target == format)
                         .toggled(self.target == format)
                         .disabled(busy)
@@ -1599,6 +1742,7 @@ impl Render for Workspace {
                             if this.target != format {
                                 this.target = format;
                                 this.destination = None;
+                                this.completed_route = None;
                                 this.policy = core::Policy::Strict;
                                 this.cbtool = None;
                                 // The previous receipt/verification belongs to the old route.
@@ -1649,6 +1793,7 @@ impl Render for Workspace {
                             this.destination_focus.focus(window, cx);
                             if let Some(path) = path {
                                 this.destination = Some(path);
+                                this.completed_route = None;
                                 this.receipt = None;
                                 this.status = match this.preflight() {
                                     Ok(_) => "Ready to convert.".into(),
@@ -1784,10 +1929,28 @@ impl Render for Workspace {
             .child(div().w_full().h_px().bg(border))
             .child(primary_action)
             .child(status);
+        let route_error = if !busy && self.destination.is_some() {
+            self.preflight().err()
+        } else {
+            None
+        };
+        // A completed route explains only the exact collision with its
+        // published destination, never a sidecar or unrelated preflight error.
+        let already_published = self.completed_route.as_ref().is_some_and(|destination| {
+            route_error.as_ref().is_some_and(|error| {
+                error.message == format!("Destination already exists: {}", destination.display())
+            })
+        });
+        if !busy && already_published {
+            inspector = inspector.child(
+                Label::new("Output created. Choose a new destination to convert again.")
+                    .id("published-route-note"),
+            );
+        }
         if !busy
             && self.destination.is_some()
-            && self.receipt.is_none()
-            && let Err(error) = self.preflight()
+            && !already_published
+            && let Some(error) = route_error
             && !self.status.contains(&error.to_string())
         {
             inspector = inspector
@@ -1843,7 +2006,9 @@ impl Render for Workspace {
                     .line_height(rems(1.6))
                     .font_semibold(),
             );
-        if let Some(receipt) = &self.receipt {
+        if let Some(receipt) = &self.receipt
+            && !newer_benchmark
+        {
             let verified = receipt.outcome == core::Outcome::Completed
                 && receipt.verification.as_ref().is_some_and(|v| v.equal);
             let (tag, title) = if verified {
