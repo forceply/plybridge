@@ -1,0 +1,9 @@
+- [x] Identify actual native and hosted visual defects, review official visual references, define product scope.
+- [ ] Qualify prior format comparison candidate's actual native folder selection and preserve its immutable checkpoint.
+- [ ] Audit locked GPUI component semantics, produce coherent responsive shell, real semantic toolbar/segmented modes and source-first empty state.
+- [ ] Implement inspected source data workspace, adaptive output inspector, route/running/result states, concise contextual warnings and evidence.
+- [ ] Implement comparison entry/resources/result grid/details in same shell; preserve exact core semantics and explicit fidelity/profile scope.
+- [ ] Diagnose and qualify actual Mac content accessibility; no titlebar-only or virtual Linux proxy acceptance.
+- [ ] Update actual native keyboard/chooser/focus harness for real new semantic roles; preserve all current correctness gates.
+- [ ] Capture and critically evaluate each reachable state, ordinary/narrow, 100/200%, light/dark, actual native app and public hosted evidence. Iterate genuine visual issues.
+- [ ] Strict OpenSpec, fmt, Clippy, tests and exact cross-platform native qualification; user design acceptance before release. No board/edit/engine or release work in this change.
