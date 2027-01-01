@@ -528,7 +528,7 @@ try:
         assert has("Source unchanged.") and has("Temporary benchmark files removed.")
         assert has("Format comparison summary")
         assert has("Storage:") and has("Full read — Verified") and has("Queries — independently timed; not ranked")
-        assert has("Fastest verified read"), "No admitted comparable read timing"
+        assert has("Fastest measured read"), "No admitted comparable read timing"
         assert not has("Builder:"), "Technical evidence should not obscure comparison summary"
         assert hashlib.sha256(suite_source.read_bytes()).hexdigest() == suite_hash
         assert not list(suite_scratch.iterdir()), "Native format suite left temporary files"
@@ -552,9 +552,9 @@ try:
         assert len(saved["lanes"]) == 2 and all(lane["status"] == "valid" for lane in saved["lanes"])
         reads = [lane["read_median_seconds"] for lane in saved["lanes"]]
         assert all(t is not None and t > 0 for t in reads)
-        ranking_labels = [n["name"] for n in nodes() if "Fastest verified read" in (n["name"] or "") or "time of fastest read" in (n["name"] or "")]
+        ranking_labels = [n["name"] for n in nodes() if "Fastest measured read" in (n["name"] or "") or "fastest measured read time" in (n["name"] or "")]
         expected_fastest = sum(abs(t - min(reads)) <= 2.220446049250313e-16 for t in reads)
-        assert sum("Fastest verified read" in label for label in ranking_labels) == expected_fastest
+        assert sum("Fastest measured read" in label for label in ranking_labels) == expected_fastest
         assert len(ranking_labels) == len(reads)
         checks["format_suite_verified"] = True
         checks["format_suite_receipt"] = True

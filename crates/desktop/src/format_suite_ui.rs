@@ -627,14 +627,11 @@ impl Workspace {
             );
             if report.source_unchanged
                 && lane.read_status == core::BenchmarkStatus::Valid
-                && let Some(time) = lane.read_median_seconds
-                && time.is_finite()
-                && time > 0.
+                && let Some(rate) = lane.read_records_per_second
+                && rate.is_finite()
+                && rate >= 0.
             {
-                read.push_str(&format!(
-                    " · {} games/s",
-                    grouped((report.selected_records as f64 / time).round() as u64)
-                ));
+                read.push_str(&format!(" · {} games/s", grouped(rate.round() as u64)));
             }
             let read = Label::new(read).id(("suite-summary-read", index));
             let relative = if comparable(lane)
@@ -643,9 +640,9 @@ impl Workspace {
                 && time > 0.
             {
                 if (time - best).abs() <= f64::EPSILON {
-                    "Fastest verified read".into()
+                    "Fastest measured read".into()
                 } else {
-                    format!("{:.2}× time of fastest read", time / best)
+                    format!("{:.2}× fastest measured read time", time / best)
                 }
             } else {
                 "Not ranked".into()
@@ -698,6 +695,7 @@ impl Workspace {
         }
         result = result
             .child(summary)
+            .child(Label::new("Full read uses a fresh native handle with warm filesystem cache possible; measured medians, not statistical winners."))
             .child(Label::new("Queries — independently timed; not ranked"))
             .child(
                 div()
@@ -913,7 +911,8 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{FormatSuiteUi, bytes, grouped, seconds};
+    use plybridge_conversion as core;
     #[test]
     fn exact_units_and_missing_values_are_distinct() {
         assert_eq!(grouped(10_000_000), "10,000,000");

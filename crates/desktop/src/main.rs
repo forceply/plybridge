@@ -591,6 +591,21 @@ impl Workspace {
                             Finished::QueryBenchmark(Err(e)) => {
                                 this.status = format!("Query benchmark failed: {e}");
                             }
+                            Finished::FormatSuite(Ok(report)) => {
+                                this.suite_status = format!(
+                                    "Format comparison complete: {} games; {} format lanes.",
+                                    report.selected_records,
+                                    report.lanes.len()
+                                );
+                                this.suite.report = Some(report);
+                            }
+                            Finished::FormatSuite(Err(e)) => {
+                                this.suite_status = if e.cancelled {
+                                    format!("Format benchmark cancelled: {e}")
+                                } else {
+                                    format!("Format comparison failed: {e}")
+                                };
+                            }
                         }
                     }
                     cx.notify();
