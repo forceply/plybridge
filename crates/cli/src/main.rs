@@ -269,6 +269,14 @@ fn print_format_suite(report: &core::FormatSuiteReport) {
         report.selected_records, report.requested_records, report.source_unchanged
     );
     println!(
+        "{}",
+        if report.source_exhausted {
+            "Selected all available games."
+        } else {
+            "Selected the requested complete prefix; unselected suffix not qualified."
+        }
+    );
+    println!(
         "Canonical ordered logical SHA256: {} ({})",
         report.canonical_sha256, report.canonical_digest_schema
     );
@@ -314,6 +322,11 @@ fn print_format_suite(report: &core::FormatSuiteReport) {
             suite_bytes(lane.storage_auxiliary_bytes)
         );
         println!("  Verified build: {}", suite_seconds(lane.build_seconds));
+        println!("  Builder: {}", lane.build_driver);
+        if let Some(hash) = &lane.builder_executable_sha256 {
+            println!("  Independent helper SHA-256: {hash}");
+        }
+
         if let Some(query) = &lane.query_report {
             println!(
                 "  Query preparation: {}; {}",
@@ -326,6 +339,19 @@ fn print_format_suite(report: &core::FormatSuiteReport) {
             lane.read_status,
             suite_seconds(lane.read_median_seconds)
         );
+        if report.source_unchanged
+            && report.scratch_cleaned
+            && lane.read_status == core::BenchmarkStatus::Valid
+            && lane.logical_sha256.as_deref() == Some(report.canonical_sha256.as_str())
+            && let Some(seconds) = lane.read_median_seconds
+            && seconds.is_finite()
+            && seconds > 0.
+        {
+            println!(
+                "    {:.0} games/s",
+                report.selected_records as f64 / seconds
+            );
+        }
         if let (Some(best), Some(seconds)) = (best, lane.read_median_seconds)
             && lane.status == core::BenchmarkStatus::Valid
             && lane.read_status == core::BenchmarkStatus::Valid
