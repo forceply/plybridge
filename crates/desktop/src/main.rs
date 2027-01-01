@@ -914,10 +914,26 @@ impl Render for Workspace {
                         .h_flex()
                         .flex_wrap()
                         .gap_2()
-                        .child(Tag::secondary().child(Label::new("PGN").id("empty-pgn")))
-                        .child(Tag::secondary().child(Label::new("PlyByte").id("empty-plybyte")))
-                        .child(Tag::secondary().child(Label::new("ChessBase").id("empty-cbh")))
-                        .child(Tag::secondary().child(Label::new("SCID").id("empty-scid"))),
+                        .child(
+                            Tag::secondary()
+                                .text_base()
+                                .child(Label::new("PGN").id("empty-pgn")),
+                        )
+                        .child(
+                            Tag::secondary()
+                                .text_base()
+                                .child(Label::new("PlyByte").id("empty-plybyte")),
+                        )
+                        .child(
+                            Tag::secondary()
+                                .text_base()
+                                .child(Label::new("ChessBase").id("empty-cbh")),
+                        )
+                        .child(
+                            Tag::secondary()
+                                .text_base()
+                                .child(Label::new("SCID").id("empty-scid")),
+                        ),
                 )
                 .child(Label::new("Files stay on your device.").id("empty-local-privacy"))
                 .child(
@@ -1520,9 +1536,13 @@ impl Render for Workspace {
                     )
                     .child(reveal.wrap(source_button)),
             )
-            .child(div().h_flex().flex_wrap().items_center().gap_2().child(
-                Tag::secondary().child(Label::new(source_info).id("source-document-format")),
-            ));
+            .child(
+                div().h_flex().flex_wrap().items_center().gap_2().child(
+                    Tag::secondary()
+                        .text_base()
+                        .child(Label::new(source_info).id("source-document-format")),
+                ),
+            );
         if let Some(folder) = self
             .source
             .as_ref()
@@ -1675,9 +1695,13 @@ impl Render for Workspace {
             core::Policy::Scid4PortableProjection => "Fidelity: SCID portable projection",
         };
         destination_card = destination_card.child(if self.policy == core::Policy::Strict {
-            Tag::secondary().child(Label::new(fidelity_text).id("fidelity-status"))
+            Tag::secondary()
+                .text_base()
+                .child(Label::new(fidelity_text).id("fidelity-status"))
         } else {
-            Tag::warning().child(Label::new(fidelity_text).id("fidelity-status"))
+            Tag::warning()
+                .text_base()
+                .child(Label::new(fidelity_text).id("fidelity-status"))
         });
         if self.policy != core::Policy::Strict {
             let caution = match self.policy {
@@ -1835,7 +1859,7 @@ impl Render for Workspace {
                     .gap_2()
                     .items_center()
                     .child(
-                        tag.child(
+                        tag.text_base().child(
                             Label::new(title)
                                 .id("convert-result-status")
                                 .font_semibold(),

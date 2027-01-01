@@ -684,7 +684,7 @@ impl Workspace {
                     .flex_wrap()
                     .gap_2()
                     .child(
-                        Tag::secondary().outline().child(
+                        Tag::secondary().outline().text_base().child(
                             Label::new(if report.source_exhausted {
                                 "Selected all available games."
                             } else {
@@ -700,6 +700,7 @@ impl Workspace {
                             Tag::danger()
                         })
                         .outline()
+                        .text_base()
                         .child(
                             Label::new(if report.source_unchanged {
                                 "Source unchanged."
@@ -716,6 +717,7 @@ impl Workspace {
                             Tag::danger()
                         })
                         .outline()
+                        .text_base()
                         .child(
                             Label::new(if report.scratch_cleaned {
                                 "Temporary benchmark files removed."
@@ -776,6 +778,7 @@ impl Workspace {
                 core::BenchmarkStatus::Unavailable => Tag::secondary(),
             })
             .outline()
+            .text_base()
             .child(format);
             let storage = Label::new(if wide_summary {
                 bytes(lane.storage_bytes)
