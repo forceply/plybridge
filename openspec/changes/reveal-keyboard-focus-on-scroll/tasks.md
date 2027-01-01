@@ -3,5 +3,6 @@
 - [x] Add pure geometry tests for visible, clipped, oversized, clamped and malformed targets.
 - [x] Extend real hosted harness with AT-SPI client geometry checks, nested conditional controls, reverse focus traversal, manual scroll preservation, enlarged/narrow screenshots.
 - [x] Actual targeted desktop Rust all-target Clippy and native standalone geometry tests.
+- [x] Reproduce and correct retained focus after text reflow; verify every reduced scale and narrow same-focus resize in real harness.
 - [ ] Exact hosted interaction and screenshot review for the successor branch; independently verify keyboard focus visibility and manual-scroll behavior.
 - [ ] Owner acceptance. No automatic release or claims of runtime qualification from compile alone.

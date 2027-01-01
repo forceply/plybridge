@@ -4,21 +4,39 @@
 //! wrapped rows, rather than guessing a section position.
 use crate::focus_geometry::reveal_offset;
 use gpui_kit::*;
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+#[derive(Clone, Copy, PartialEq)]
+struct LayoutGeometry {
+    text_scale: u32,
+    viewport: Size<Pixels>,
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct FocusReveal {
     pub(crate) scroll: ScrollHandle,
     handled: Rc<RefCell<Option<WeakFocusHandle>>>,
+    geometry: Rc<Cell<Option<LayoutGeometry>>>,
 }
 
 impl FocusReveal {
     /// Discard a previous identity if focus was cleared or moved to an
     /// unwrapped element; the next focused wrapper can claim its own bounds.
-    pub(crate) fn begin_render(&self, window: &Window, cx: &App) {
+    pub(crate) fn begin_render(&self, window: &Window, cx: &App, text_scale: u32) {
+        // Explicit text-scale and window-size changes can move an unchanged
+        // focused control outside the viewport. Reassess it once per reflow,
+        // but never on ordinary progress/repaint or wheel scrolling.
+        let geometry = Some(LayoutGeometry {
+            text_scale,
+            viewport: window.viewport_size(),
+        });
+        let reflowed = self.geometry.replace(geometry) != geometry;
         let current = window.focused(cx).map(|focus| focus.downgrade());
         let mut handled = self.handled.borrow_mut();
-        if *handled != current {
+        if reflowed || *handled != current {
             *handled = None;
         }
     }

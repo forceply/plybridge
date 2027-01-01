@@ -415,10 +415,12 @@ try:
             focus_geometry_minheight = int(percent * .44) - 4
             press("Smaller text")
             wait(lambda: has(f"Text size {percent}%"), f"No {percent}% text state")
+            assert_focus_visible("Smaller text", focus_geometry_minheight)
         press("Light appearance")
         wait(lambda: has("Dark appearance"), "Light appearance state missing")
         xdo("windowsize", main_window, 760, 820)
         wait(lambda: window_size() == (760, 820), "Narrow window not settled")
+        assert_focus_visible("Dark appearance", focus_geometry_minheight)
         navigate("Open source…")
         screenshot("desktop-narrow.png")
         navigate("Choose destination…")

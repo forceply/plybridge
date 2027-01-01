@@ -583,7 +583,7 @@ impl Workspace {
 }
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.focus_reveal.begin_render(window, cx);
+        self.focus_reveal.begin_render(window, cx, self.scale);
         let reveal = &self.focus_reveal;
         let busy = self.busy();
         let scale = self.scale as f32 / 100.;

@@ -76,6 +76,15 @@ mod tests {
         assert_eq!(reveal_offset(-5., 800., (0., 400.), (-20., 68.), 4.), 0.);
     }
     #[test]
+    fn retained_focus_after_text_reflow_reveals_clipped_header() {
+        // Real hosted 175% focused button from 9da7506; the old 200%
+        // layout left its top 11px above the client viewport.
+        assert_eq!(
+            reveal_offset(-100., 900., (0., 820.), (-11., 66.), 4.),
+            -85.
+        );
+    }
+    #[test]
     fn malformed_geometry_never_scrolls() {
         assert_eq!(reveal_offset(-30., 800., (10., 10.), (5., 9.), 4.), -30.);
         assert_eq!(
