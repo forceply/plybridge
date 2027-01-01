@@ -842,9 +842,24 @@ fn unavailable(cases: &[Case], reason: &str) -> Vec<QueryBenchCase> {
 pub fn benchmark_queries(
     path: &Path,
     format: Format,
+    config: QueryBenchmarkConfig,
+    cancel: &Cancel,
+    progress: impl FnMut(Progress),
+) -> Result<QueryBenchmarkReport> {
+    benchmark_queries_in(path, format, config, cancel, progress, None, true)
+}
+
+/// Suite owns the scratch tree and fixes one query configuration before
+/// invoking any lane. All temporary PGN postings and index bytes fall under
+/// its monitor; never silently choose another player's name for another lane.
+pub(crate) fn benchmark_queries_in(
+    path: &Path,
+    format: Format,
     mut config: QueryBenchmarkConfig,
     cancel: &Cancel,
     mut progress: impl FnMut(Progress),
+    scratch_parent: Option<&Path>,
+    select_default_player: bool,
 ) -> Result<QueryBenchmarkReport> {
     cancel.check()?;
     if !(1..=9).contains(&config.runs)
@@ -864,7 +879,7 @@ pub fn benchmark_queries(
     {
         return Err(fail("Player name must be nonblank and at most 16 KiB"));
     }
-    if config.player.is_none() {
+    if select_default_player && config.player.is_none() {
         // Auto-select one concrete player before the oracle, never change the
         // query midway through the stream. Empty/unnamed sources omit this case.
         config.player = crate::inspect(path, format, 1, cancel)?
@@ -902,9 +917,12 @@ pub fn benchmark_queries(
         }
         Format::Pgn => {
             use pgnvault::driver::disk_index::{DiskIndexConfig, DiskIndexedPgnDatabase};
-            let scratch = tempfile::Builder::new()
-                .prefix("plybridge-query-index-")
-                .tempdir()?;
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("plybridge-query-index-");
+            let scratch = match scratch_parent {
+                Some(parent) => builder.tempdir_in(parent)?,
+                None => builder.tempdir()?,
+            };
             let cfg = DiskIndexConfig {
                 scratch_dir: Some(scratch.path().to_path_buf()),
                 ..Default::default()

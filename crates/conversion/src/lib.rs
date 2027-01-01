@@ -4,6 +4,8 @@
 pub use plybyte::Cancel;
 mod benchmark;
 mod brett_write;
+mod format_suite;
+mod format_suite_stage;
 mod native_sources;
 mod query_benchmark;
 mod reference_benchmark;
@@ -15,6 +17,10 @@ pub use benchmark::{
 pub use brett_write::{
     BrettWritePlan, BrettWriteReceipt, BrettWriteVerification, execute_brett_write,
     export_brett_receipt, plan_brett_write, verify_brett_write,
+};
+pub use format_suite::{
+    FormatSuiteConfig, FormatSuiteLane, FormatSuiteQueryCase, FormatSuiteReport, benchmark_formats,
+    export_format_suite_receipt,
 };
 pub use native_sources::SourceCoverage;
 use plybyte::{

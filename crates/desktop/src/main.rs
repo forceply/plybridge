@@ -11,6 +11,8 @@ use gpui_kit::*;
 use plybridge_conversion as core;
 mod focus_geometry;
 mod focus_reveal;
+mod format_suite_ui;
+use format_suite_ui::{FormatSuiteUi, WorkspaceMode};
 mod preview_result;
 use std::{
     path::PathBuf,
@@ -99,6 +101,7 @@ enum Finished {
     BrettWrite(Box<core::BrettWriteReceipt>),
     Benchmark(core::Result<core::BenchmarkReport>),
     QueryBenchmark(core::Result<core::QueryBenchmarkReport>),
+    FormatSuite(core::Result<core::FormatSuiteReport>),
 }
 #[derive(Default)]
 struct Mailbox {
@@ -106,6 +109,13 @@ struct Mailbox {
     finished: Option<Finished>,
 }
 struct Workspace {
+    mode: WorkspaceMode,
+    suite: FormatSuiteUi,
+    suite_status: String,
+    suite_source_focus: FocusHandle,
+    suite_scratch_focus: FocusHandle,
+    suite_operation_focus: FocusHandle,
+    suite_receipt_focus: FocusHandle,
     source: Option<PathBuf>,
     destination: Option<PathBuf>,
     inspection: Option<core::Inspection>,
@@ -137,6 +147,13 @@ impl Workspace {
         Theme::change(ThemeMode::from(window.appearance()), Some(window), cx);
         let table = cx.new(|cx| TableState::new(Games::default(), window, cx).row_selectable(true));
         let mut this = Self {
+            mode: WorkspaceMode::Convert,
+            suite: FormatSuiteUi::default(),
+            suite_status: "Choose an authored PGN to compare formats.".into(),
+            suite_source_focus: cx.focus_handle(),
+            suite_scratch_focus: cx.focus_handle(),
+            suite_operation_focus: cx.focus_handle(),
+            suite_receipt_focus: cx.focus_handle(),
             source: None,
             destination: None,
             inspection: None,
@@ -483,7 +500,12 @@ impl Workspace {
                 let done = finished.is_some();
                 let result = this.update_in(cx, |this, window, cx| {
                     if let Some(p) = progress {
-                        this.status = format!("{:?}: {} records", p.phase, p.records);
+                        let status = format!("{:?}: {} records", p.phase, p.records);
+                        if this.mode == WorkspaceMode::Compare {
+                            this.suite_status = status;
+                        } else {
+                            this.status = status;
+                        }
                     }
                     if let Some(done) = finished {
                         this.cancel = None;
@@ -568,6 +590,21 @@ impl Workspace {
                             }
                             Finished::QueryBenchmark(Err(e)) => {
                                 this.status = format!("Query benchmark failed: {e}");
+                            }
+                            Finished::FormatSuite(Ok(report)) => {
+                                this.suite_status = format!(
+                                    "Format comparison complete: {} games; {} format lanes.",
+                                    report.selected_records,
+                                    report.lanes.len()
+                                );
+                                this.suite.report = Some(report);
+                            }
+                            Finished::FormatSuite(Err(e)) => {
+                                this.suite_status = if e.cancelled {
+                                    format!("Format benchmark cancelled: {e}")
+                                } else {
+                                    format!("Format comparison failed: {e}")
+                                };
                             }
                         }
                     }
@@ -672,6 +709,23 @@ impl Render for Workspace {
                         ),
                     ),
             );
+        let tabs = div().h_flex().flex_wrap().gap_2().children(
+            [
+                (WorkspaceMode::Convert, "mode-convert", "Convert"),
+                (WorkspaceMode::Compare, "mode-compare", "Compare formats"),
+            ]
+            .map(|(mode, id, label)| {
+                reveal.wrap(
+                    Button::new(id)
+                        .label(label)
+                        .h(control_height)
+                        .selected(self.mode == mode)
+                        .toggled(self.mode == mode)
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, w, cx| this.switch_mode(mode, w, cx))),
+                )
+            }),
+        );
         let source_button = Button::new("source")
             .label("Open source…")
             .large()
@@ -705,7 +759,13 @@ impl Render for Workspace {
             .gap_3()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(header);
+            .child(header)
+            .child(tabs);
+        if self.mode == WorkspaceMode::Compare {
+            return root
+                .child(self.render_format_suite(window, cx))
+                .into_any_element();
+        }
         // A real empty/inspection/error state, not a disabled conversion form.
         // The same named source action and focus handle survive state changes.
         let Some(info) = &self.inspection else {

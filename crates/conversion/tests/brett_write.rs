@@ -85,6 +85,57 @@ fn actual_isolated_brett_output_all_three_and_rich_refusal() {
 }
 
 #[test]
+fn actual_brett_two_cbh_empty_annotator_never_aliases_a_player() {
+    let Some(helper) = helper() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.pgn");
+    // More than two distinct player IDs exposed Brett's fixed absent-
+    // annotator ID2 as a real name, despite no authored Annotator tag.
+    let second = SIMPLE.replace("Alice", "Carol").replace("Bob", "Dmitri");
+    let third = SIMPLE.replace("Alice", "Dmitri").replace("Bob", "Alice");
+    let original = format!("{SIMPLE}\n{second}\n{third}");
+    fs::write(&source, &original).unwrap();
+    let dest = root.path().join("multi-player");
+    let c = Cancel::default();
+    let p = plan_brett_write(&source, &dest, Format::ChessBase2, &helper).unwrap();
+    let receipt = execute_brett_write(p, &c, |_| {});
+    assert_eq!(receipt.outcome, Outcome::Completed, "{receipt:#?}");
+    let proof = verify_brett_write(&source, &dest, Format::ChessBase2, &c).unwrap();
+    assert!(proof.logical.equal);
+    assert_eq!(proof.logical.source_records, 3);
+    assert_eq!(proof.logical.permitted_losses.fields, 0);
+    assert!(
+        !proof
+            .target_normalizations
+            .native_attribute_fields
+            .contains_key("annotator")
+    );
+    assert_eq!(fs::read_to_string(&source).unwrap(), original);
+    let header = dest.join("database.2cbh");
+    let mut raw = fs::read(&header).unwrap();
+    assert_eq!(raw.len(), 4 * 192);
+    let ids =
+        |row: &[u8], offset: usize| i64::from_le_bytes(row[offset..offset + 8].try_into().unwrap());
+    let (rows, remainder) = raw[192..].as_chunks::<192>();
+    assert!(remainder.is_empty(), "complete 2CBH header records");
+    for row in rows {
+        assert_eq!(ids(row, 0x30), 0, "actual blank player at ID0");
+        assert_ne!(ids(row, 0x18), 0, "white player not the blank annotator");
+        assert_ne!(ids(row, 0x20), 0, "black player not the blank annotator");
+    }
+    // The independent verifier must still reject a real player being
+    // injected as annotator: do not weaken the admission allowlist.
+    let first_player = ids(&raw[192..384], 0x18);
+    raw[192 + 0x30..192 + 0x38].copy_from_slice(&first_player.to_le_bytes());
+    fs::write(&header, raw).unwrap();
+    let error = verify_brett_write(&source, &dest, Format::ChessBase2, &c).unwrap_err();
+    assert!(error.message.contains("annotator"), "{error:#?}");
+    no_residue(root.path());
+}
+
+#[test]
 fn actual_brett_no_replace_after_verified_race_and_changed_source() {
     let Some(helper) = helper() else {
         return;

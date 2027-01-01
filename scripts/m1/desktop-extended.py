@@ -26,6 +26,8 @@ focus_geometry_minheight = None
 def wait(fn, description, seconds=20):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise AssertionError(f"Desktop exited ({proc.returncode}) while waiting: {description}; see desktop-extended.log")
         value = fn()
         if value:
             return value
@@ -123,6 +125,42 @@ def assert_focus_visible(name, min_height):
     raise AssertionError(f"Focused control not fully visible: {name}, rect={last}, viewport={width}×{height}")
 
 
+def assert_unique_format_labels(names):
+    # Actual accessible labels, not just substring presence. A GPUI call-site
+    # collision can panic in debug or silently omit a heading in release.
+    observed = nodes()
+    for name in names:
+        matches = [n for n in observed if n["role"] == "label" and (n["name"] == name or n["text"] == name)]
+        assert len(matches) == 1, f"Expected one accessible label {name!r}, got {len(matches)}"
+    checks.setdefault("format_suite_unique_labels", []).append(list(names))
+
+
+def assert_format_summary_visible():
+    # These are real accessible summary labels, not matching buried detailed
+    # query cards. Both must be in the client viewport at the same time.
+    width, height = window_size()
+    names = ("PGN — Verified", "PlyByte — Verified")
+    def visible():
+        data, accessibles = at.tree(app)
+        bounds = {}
+        for item, node in zip(data, accessibles):
+            name = item["name"] if item["name"] in names else item["text"]
+            if item["role"] != "label" or name not in names:
+                continue
+            component = node.get_component_iface()
+            if component is None:
+                continue
+            rect = component.get_extents(at.Atspi.CoordType.WINDOW)
+            value = {"name": name, "role": item["role"], "x": rect.x, "y": rect.y,
+                     "width": rect.width, "height": rect.height}
+            if in_viewport(value, width, height, 16):
+                bounds[name] = value
+        return bounds if len(bounds) == len(names) else None
+    observed = wait(visible, "Both format summary rows not simultaneously visible", 5)
+    checks.setdefault("format_suite_summary_geometry", []).append(
+        {"window_width": width, "window_height": height, "rows": observed})
+
+
 def navigate(name, reverse=False):
     # Geometry is checked after each actual Tab/Shift+Tab focus change,
     # including buttons passed through en route to the named target.
@@ -145,7 +183,129 @@ def press(name):
     key("Return")
 
 
-def dialog(title, path=None):
+def native_chooser_tree(win):
+    """Find the actual mapped GTK/portal chooser in this private AT-SPI bus."""
+    title = xdo("getwindowname", win)
+    candidates = []
+    try:
+        pid_app = at.app_for_pid(int(xdo("getwindowpid", win)))
+        if pid_app is not None:
+            candidates.append(pid_app)
+    except (subprocess.CalledProcessError, ValueError):
+        pass
+    desktop = at.Atspi.get_desktop(0)
+    for index in range(min(desktop.get_child_count(), 30)):
+        candidate = desktop.get_child_at_index(index)
+        if candidate is not None and candidate not in candidates:
+            candidates.append(candidate)
+    for candidate in candidates:
+        data, accessibles = at.tree(candidate)
+        for item, node in zip(data, accessibles):
+            if (item["name"] == title and item["showing"]
+                    and item["role"] in ("dialog", "file chooser", "frame", "window")):
+                return at.tree(node)
+    return None
+
+
+def native_named_control(win, name, roles):
+    tree = native_chooser_tree(win)
+    if tree is None:
+        return None
+    data, accessibles = tree
+    geometry = dict(line.split("=", 1) for line in
+                    xdo("getwindowgeometry", "--shell", win).splitlines() if "=" in line)
+    width, height = int(geometry["WIDTH"]), int(geometry["HEIGHT"])
+    for item, node in zip(data, accessibles):
+        if (item["name"] != name and item["text"] != name) or item["role"] not in roles or not item["showing"]:
+            continue
+        component = node.get_component_iface()
+        if component is None:
+            continue
+        # Use the actual GTK accessibility component's window-relative bounds
+        # rather than fixed coordinates or a simulated chooser.
+        rect = component.get_extents(at.Atspi.CoordType.WINDOW)
+        if (rect.width > 0 and rect.height > 0 and rect.x >= 0 and rect.y >= 0
+                and rect.x + rect.width <= width + 2 and rect.y + rect.height <= height + 2):
+            return item, node, rect
+    return None
+
+
+def click_native_control(win, control, count=1):
+    _, _, rect = control
+    xdo("mousemove", "--window", win, rect.x + rect.width // 2, rect.y + rect.height // 2)
+    xdo("click", "--repeat", count, "--delay", 90, 1)
+
+
+def selected_native_row(win, name, roles):
+    control = native_named_control(win, name, roles)
+    if control is None:
+        return None
+    item, node, _ = control
+    if item["selected"]:
+        return control
+    # GTK may expose selection on a table-row ancestor instead of its cell.
+    for _ in range(4):
+        node = node.get_parent()
+        if node is None:
+            break
+        role = node.get_role_name()
+        if (role in ("table row", "table cell", "list item", "tree item")
+                and node.get_state_set().contains(at.Atspi.StateType.SELECTED)):
+            return control
+        # A GTK tree table can expose its selected row through Selection
+        # instead of setting SELECTED on the name cell. Verify the actual
+        # selected accessible (or one of its descendants), not merely a
+        # newly enabled Select button.
+        if role in ("table", "tree table", "list", "tree"):
+            selection = node.get_selection_iface()
+            if selection:
+                for index in range(min(selection.get_n_selected_children(), 20)):
+                    selected = selection.get_selected_child(index)
+                    if selected is not None:
+                        data, _ = at.tree(selected)
+                        if any(item["role"] in roles and (item["name"] == name or item["text"] == name)
+                               for item in data):
+                            return control
+            break
+    return None
+
+
+def choose_native_folder(win, path):
+    """Select the actual directory row, not an uncommitted location entry."""
+    rows = ("table cell", "table row", "list item", "tree item", "icon")
+    tree = wait(lambda: native_chooser_tree(win), "No accessible native folder chooser")
+    checks["folder_chooser_initial_tree"] = tree[0][:150]
+    # GTK's Select Folder dialog can start on Recent; its path entry appends
+    # a slash while leaving Select disabled. The preceding real source dialog
+    # established this fixture's unique temporary parent in Recent. Open that
+    # actual directory row instead, then select its exact child. If the chooser
+    # is already showing the parent, the child is directly selectable.
+    parent = native_named_control(win, path.parent.name, rows)
+    child = native_named_control(win, path.name, rows)
+    if parent is None and child is None:
+        recent = native_named_control(win, "Recent", (*rows, "label", "push button", "list box"))
+        if recent is not None:
+            click_native_control(win, recent)
+        parent = wait(lambda: native_named_control(win, path.parent.name, rows),
+                      f"Native folder chooser lacks fixture parent {path.parent.name}")
+    if parent is not None:
+        click_native_control(win, parent, count=2)
+        child = wait(lambda: native_named_control(win, path.name, rows),
+                     f"Native folder chooser lacks child {path.name}")
+    if child is None:
+        raise AssertionError(f"Native folder chooser lacks exact directory row {path.name}")
+    click_native_control(win, child)
+    wait(lambda: selected_native_row(win, path.name, rows),
+         f"Native directory row {path.name} was not selected")
+    select = wait(lambda: (control if (control := native_named_control(win, "Select", ("push button", "button")))
+                           and control[0]["enabled"] and control[0]["sensitive"] else None),
+                  "Native Select button did not become enabled")
+    checks["folder_chooser_selected_tree"] = native_chooser_tree(win)[0][:150]
+    subprocess.run(["import", "-window", win, str(out / "native-folder-selected.png")], check=True)
+    click_native_control(win, select)
+
+
+def dialog(title, path=None, folder=False):
     # RFD's Linux portal has the requested title; its real Zenity fallback
     # currently does not forward the title. Identify a newly visible native
     # chooser rather than assuming the fallback uses the requested name.
@@ -171,6 +331,18 @@ def dialog(title, path=None):
     time.sleep(.7)
     if path is None:
         key("Escape")
+    elif folder:
+        try:
+            choose_native_folder(win, path)
+        except Exception:
+            try:
+                tree = native_chooser_tree(win)
+                if tree:
+                    checks["folder_chooser_failure_tree"] = tree[0][:150]
+            except Exception as diagnostic_error:
+                checks["folder_chooser_diagnostic_error"] = str(diagnostic_error)
+            subprocess.run(["import", "-window", win, str(out / "native-dialog-failure.png")], check=False)
+            raise
     else:
         key("ctrl+l")
         time.sleep(.3)
@@ -223,7 +395,8 @@ try:
         receipt = directory / "receipt.json"
         shutil.copyfile(fixture, source)
         before = hashlib.sha256(source.read_bytes()).hexdigest()
-        proc = subprocess.Popen([str(desktop)], cwd=directory, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        proc = subprocess.Popen([str(desktop)], cwd=directory, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                env={**os.environ, "RUST_BACKTRACE": "1"})
         app = wait(lambda: at.app_for_pid(proc.pid), "No accessible GPUI application", 35)
         main_window = wait(lambda: windows("^PlyBridge.*Convert$"), "No GPUI window")[0]
         xdo("windowsize", main_window, 1160, 820)
@@ -452,6 +625,107 @@ try:
         assert hashlib.sha256(long_source.read_bytes()).hexdigest() == long_hash
         checks["gui_cancel"] = True
         screenshot("desktop-cancelled.png")
+        # Dedicated native same-corpus benchmark: real dialog, disabled
+        # invalid configurations, two strict formats, and 200% keyboard.
+        press("Compare formats")
+        wait(lambda: has("Compare database formats"), "Dedicated format comparison workspace missing")
+        assert selected_format("Compare formats")
+        assert_unique_format_labels(("Compare database formats", "1. Source PGN", "2. Formats",
+                                     "3. Scale and resources", "PGN baseline · always included"))
+        assert disabled_button("Start format benchmark"), "Benchmark enabled without source"
+        assert not has("Choose destination…"), "Conversion controls leaked into comparison workspace"
+        screenshot("desktop-format-suite-welcome.png")
+        suite_source = directory / "format-suite.pgn"
+        suite_scratch = directory / "format-suite-scratch"
+        suite_scratch.mkdir()
+        suite_source.write_text(
+            '[Event "Format suite"]\n[Site "Test"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0\n\n'
+            '[Event "Format suite"]\n[Site "Test"]\n[Date "2026.01.01"]\n[Round "2"]\n[White "Bob"]\n[Black "Alice"]\n[Result "1/2-1/2"]\n\n1. d4 d5 2. c4 e6 1/2-1/2\n',
+            encoding="utf-8")
+        suite_hash = hashlib.sha256(suite_source.read_bytes()).hexdigest()
+        press("Open benchmark PGN…")
+        dialog("Open benchmark PGN", suite_source)
+        wait(lambda: has("format-suite.pgn"), "Benchmark PGN not selected")
+        wait(lambda: "Open benchmark PGN…" in focused(), "Benchmark source focus not restored")
+        press("Compare SCID4")
+        wait(lambda: not selected_format("Compare SCID4"), "SCID4 comparison remained selected")
+        press("Compare PlyByte")
+        wait(lambda: disabled_button("Start format benchmark"), "Benchmark allowed baseline only")
+        press("Compare PlyByte")
+        wait(lambda: enabled_button("Start format benchmark"), "Two-format comparison unavailable")
+        press("Up to 1M")
+        wait(lambda: disabled_button("Start format benchmark"), "Million-game comparison allowed without chosen scratch")
+        press("Up to 100K")
+        press("Choose scratch folder…")
+        dialog("Choose scratch folder", suite_scratch, folder=True)
+        wait(lambda: has(str(suite_scratch)), "Explicit scratch folder missing")
+        assert_unique_format_labels((f"Scratch: {suite_scratch}",))
+        press("Resource options")
+        wait(lambda: has("1 run"), "Resource options missing")
+        assert_unique_format_labels(("1. Source PGN", "2. Formats", "3. Scale and resources",
+                                     "Maximum scratch space (not preallocated)", "Repeated measured read and query runs"))
+        press("1 run")
+        wait(lambda: has("2 GiB scratch limit · 1 run"), "Run selection not applied")
+        press("Hide resource options")
+        for percent in (125, 150, 175, 200):
+            press("Larger text")
+            wait(lambda: has(f"Text size {percent}%"), f"Benchmark text scale {percent}% missing")
+        focus_geometry_minheight = 84
+        navigate("Open benchmark PGN…")
+        screenshot("desktop-format-suite-200.png")
+        navigate("Start format benchmark")
+        screenshot("desktop-format-suite-start-focus.png")
+        key("Return")
+        wait(lambda: has("Format comparison complete"), "Native format comparison did not finish", 90)
+        wait(lambda: has("Same corpus: 2 games") and has("PGN — Verified") and has("PlyByte — Verified"), "Same-corpus verified comparison evidence missing")
+        assert has("Source unchanged.") and has("Temporary benchmark files removed.")
+        assert has("Format comparison summary")
+        assert_unique_format_labels(("Format comparison results", "Format comparison summary",
+                                     "PGN — Verified", "PlyByte — Verified"))
+        assert has("Storage:") and has("Full read — Verified") and has("Queries — independently timed; not ranked")
+        assert has("Fastest measured read"), "No admitted comparable read timing"
+        assert not has("Builder:"), "Technical evidence should not obscure comparison summary"
+        assert hashlib.sha256(suite_source.read_bytes()).hexdigest() == suite_hash
+        assert not list(suite_scratch.iterdir()), "Native format suite left temporary files"
+        navigate("Show comparison evidence")
+        assert_format_summary_visible()
+        screenshot("desktop-format-suite-results.png")
+        key("Return")
+        wait(lambda: has("Builder:") and has("Opening explorer (first mainline occurrence)"), "Detailed query and driver evidence missing")
+        assert_unique_format_labels(("Format comparison results", "Format comparison summary",
+                                     "PGN — Verified", "PlyByte — Verified",
+                                     "PGN evidence — Verified", "PlyByte evidence — Verified"))
+        assert has("Count / statistics:") and has("first page:")
+        assert has("Canonical logical digest:")
+        press("Hide comparison evidence")
+        wait(lambda: not has("Builder:"), "Detailed evidence did not collapse")
+        suite_receipt = directory / "format-comparison.json"
+        press("Save comparison receipt…")
+        dialog("Save comparison receipt", suite_receipt)
+        wait(lambda: has("Comparison receipt saved.") and suite_receipt.is_file(), "Comparison receipt not created")
+        wait(lambda: "Save comparison receipt…" in focused(), "Receipt dialog focus not restored")
+        saved = json.loads(suite_receipt.read_text(encoding="utf-8"))
+        assert saved["source_sha256"] == suite_hash and saved["source_unchanged"]
+        assert saved["scratch_cleaned"] and saved["selected_records"] == 2
+        assert len(saved["lanes"]) == 2 and all(lane["status"] == "valid" for lane in saved["lanes"])
+        reads = [lane["read_median_seconds"] for lane in saved["lanes"]]
+        assert all(t is not None and t > 0 for t in reads)
+        ranking_labels = [n["name"] for n in nodes() if "Fastest measured read" in (n["name"] or "") or "fastest measured read time" in (n["name"] or "")]
+        expected_fastest = sum(abs(t - min(reads)) <= 2.220446049250313e-16 for t in reads)
+        assert sum("Fastest measured read" in label for label in ranking_labels) == expected_fastest
+        assert len(ranking_labels) == len(reads)
+        checks["format_suite_verified"] = True
+        checks["format_suite_receipt"] = True
+        focus_geometry_minheight = None
+        for percent in (175, 150, 125, 100):
+            press("Smaller text")
+            wait(lambda: has(f"Text size {percent}%"), "Failed to restore default scale")
+        navigate("Show comparison evidence")
+        assert_format_summary_visible()
+        screenshot("desktop-format-suite-summary-100.png")
+        press("Convert")
+        wait(lambda: has("Start conversion") and has("Cancellation fixture"), "Conversion workspace was not preserved")
+        checks["format_suite_mode_preserved"] = True
         report["status"] = "passed"
 except Exception as exc:
     report["error"] = str(exc)

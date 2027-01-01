@@ -6,6 +6,15 @@ Fix workload matrix before measuring; version changes and rerun affected backend
 
 Reuse existing qualified ChessDB/PlyByte harness when available. ChessDB Bench is a provisional headless identity, not a competing production framework. Initial CI synthetic fixture timing is diagnostic only, not a database or GUI performance comparison. Actual measurements on comparable hardware.
 
+## Same-corpus format suite
+
+Choose the desktop **Compare formats** mode or `plybridge --json benchmark-formats games.pgn --formats pgn,plybyte,si4 --records 100000 --runs 3 --scratch-dir /path/to/local/scratch --scratch-mib 2048 --receipt report.json`. The PGN baseline is mandatory and at least one alternative must be selected. Add `cbh,2cbh` and explicitly select a trusted standalone Brett executable with `--brett-helper` in CLI (a bundled helper may be selected by the desktop) to attempt strict supported fresh ChessBase families. An invalid or unavailable lane is visible, not ranked. The report file must not already exist.
+
+- **Same data:** strictly stream up to the selected number of complete authored games in source order, reopen the private canonical PGN sample, record its logical ordered SHA-256 and actual count, verify original source bytes unchanged. No hidden removal of comments, variations, malformed records or unsupported authored fields. Independently verify fresh PlyByte, SI4 and optional ChessBase output against that same portable logical digest; target-generated IDs and local indexing/provenance can be normalized only in the explicit verified portable contract.
+- **Different tasks:** report complete persistent family bytes (native auxiliary files included), separately disclose disposable PGN query index size, canonical sample creation, verified conversion/build, preparation/open, repeated full logical decode + digest reads, and count/statistics/first-page query medians. Do not rank verified conversion against baseline creation, or index construction against warm queries. Read order rotates across admitted lanes with one warmup; fresh handles do not imply an OS-cold cache.
+- **Correctness:** fix one player, year threshold, FEN, queenless material, combined and first-occurrence explorer scope for all formats. Native source-local exact ordered membership and corpus sequence membership must match, as must explorer continuation/terminal identities and aggregate score/rating evidence. Distinct PGN `*` semantics can make explorer statistics non-equivalent; disclose and suppress that comparison. Query timing uses independently warmed per-format trials, not paired rankings. Only valid equal-work full-read medians provide relative speed evidence. No aggregate ranking.
+- **Resource scope:** choose an existing scratch folder and observed scratch byte ceiling, keep all suite data under a fresh owned temporary directory, guard free space and cancellation and clean owned outputs. Require selected budget plus a free-space reserve of at least 1 GiB (or one eighth of the byte budget, whichever is larger) before work and retain the reserve during the run. The bound is observed, not an operating-system disk quota. A 100K/1M/10M preset is an upper record limit, not proof that the selected corpus or all lanes support that scale. Default PGN disposable index application cap 64 MiB and existing standalone Brett 1 GiB source/2 GiB output/10-minute writer limits remain controlling; unsupported larger work must be explicit. Never weaken independent verification to finish a benchmark. Physical cold-cache, per-driver isolated peak memory, 1M and 10M representative evidence require separate actual qualification.
+
 ## Native query benchmark
 Use `plybridge --json query-benchmark SOURCE --player "Alice Example" --runs 3`; replace the name for the corpus. If omitted, select the first previewed named player. Optional `--since-year`, `--position-fen`, `--page-size`, and `--membership-limit` customize the fixed query suite. The desktop **Benchmark queries** action uses the same defaults. Default exact position: after 1.e4. Position/material search includes the starting position and the mainline relative window 1..65535. Explorer counts each eligible game once at its first mainline occurrence, with terminal continuations distinguished from moves. Material: no queens for either side.
 
@@ -46,3 +55,48 @@ The CC0 source is [Lichess January 2013](https://database.lichess.org/standard/l
 | Native vs PGN-extract 26-09 | 1.992 s | 5.727 s | 2.88× |
 
 The separately measured first 50,000 **mixed** real records (including engine-evaluation comments) produced all 50,000 outputs in both independent tools but failed literal annotation digest equality. Both lanes remain invalid/unranked for that stricter mixed source, not evidence of corrupt moves. An eight-game diagnostic found Brett normalized numeric eval spelling such as `0.2` to `0.20`, while PGN-extract inserted linebreaks inside eval comments. A future separate structured-evaluation semantic projection must prove complete numeric and non-eval literal equivalence rather than replace strict fidelity. No 10M extrapolation.
+
+### First independently verified five-format suite: authored 100K
+
+The repeatable fixture generator emits 100,000 authored games with twelve original legal mainline templates, varied players/results/years, explicit completed results, no annotations, and no proprietary data. Source: 23,106,592 bytes, SHA-256 `4ffae8ec1a0a07ff7e81b3919c363bf6de0a7cc5f0ca7eb41540d2d46a16da45`; independently generated ordinal membership oracle SHA-256 `4e0daca8a9db77c8c605b0b781faa9ecf458148621fc65edf24f45470bd050a7`. All five admitted lanes matched the same complete ordered logical digest `d6760f400ba4571f6619f215df87c8919d470d76b2a9d955ba96ae4edfcf9974`, exact player/year/position/material/combined memberships and explorer aggregate. Original input remained byte-identical and owned scratch was empty after completion.
+
+One warmup and three rotating actual measurements per format, release CLI runtime revision 14965387ed1b9d67566c9ea2f172d53803d3459f with the separately built MIT helper correction at 1817523:
+
+| Format | Persistent bytes (complete family) | Full logical read raw trials (seconds) | Median read (seconds) | Verified end-to-end build (seconds) |
+|---|---:|---:|---:|---:|
+| PGN | 23,106,592 | 1.820 / 2.493 / 1.456 | 1.820 | baseline |
+| PlyByte | 16,652,416 | 1.016 / 1.556 / 1.103 | 1.103 | 8.385 |
+| SCID4 | 6,576,651 | 0.942 / 1.370 / 1.006 | 1.006 | 4.058 |
+| Classic CBH | 6,659,840 | 1.464 / 1.320 / 1.635 | 1.464 | 12.880 |
+| 2CBH | 59,813,258 | 1.269 / 1.442 / 1.592 | 1.442 | 16.490 |
+
+These are measured complete portable read and SHA-256 workloads on a Linux cloud host, not isolated parser or OS-cold disk times. A preceding identical-source run had four valid lanes (PGN/PlyByte/SCID4/classic CBH medians 1.331/1.087/1.075/1.229 seconds); 2CBH was **invalid**, as the unmodified upstream MIT Brett writer assigned a real player as annotator on every game. Strict verification exposed the bug; the tracked correction now reserves a genuine empty annotator record, independently rejects deliberately injected false attribution, and was re-run without weakening admission. The two runs' variance prevents a universal speed ranking. PlyByte used 28% fewer bytes than PGN and its measured full-read median was 1.22–1.65× faster on this fixture; SI4 had smaller storage and a comparable/slightly faster read. In the fixed run, several indexed player, position, material and combined queries were faster through the CBH/2CBH and SI4 drivers; query timings are independently warmed, not paired speed rankings. The result is a truthful workload-specific comparison, not a claim of superior performance at 1M/10M or on annotated real data.
+
+The current same-process suite does not isolate per-format peak RSS; it does not report a comparative memory winner. A future independent process-isolated resource lane is necessary to measure peak memory per identical operation without attributing retained allocations from other formats to the next trial.
+
+### Representative real 50K comparison: strict authored metadata
+
+Use the exact previously documented Lichess CC0 comment-free subset (50,000 records, input SHA-256 `406a41e5f17b597f2cbc0b87d445bcd7de4097514ab490541adffaebd79a6b58`, 37,857,747 original bytes). The canonical PGN baseline is 37,849,606 bytes, reopened with matching complete ordered logical digest `88c2b7ce151e50098eab72c707587849ba9951cdd5f92202cce2c9e7a9f16166`. No authored tags were stripped. One warmup, three rotating actual measured reads, same exact release CLI and corrected helper as the authored fixture.
+
+| Format | Persistent bytes | Full logical read raw trials (seconds) | Median (seconds) | Verified build (seconds) |
+|---|---:|---:|---:|---:|
+| PGN | 37,849,606 | 2.451 / 2.416 / 2.431 | 2.431 | baseline |
+| PlyByte | 32,368,768 | 1.817 / 2.093 / 2.331 | 2.093 | 10.270 |
+| SCID4 | 14,250,537 | 1.597 / 1.900 / 1.935 | 1.900 | 5.218 |
+| Classic CBH | Not admitted | Not ranked | — | — |
+| 2CBH | Not admitted | Not ranked | — | — |
+
+The three admitted lanes matched all six membership/explorer workloads exactly. An independent raw-header check counted 78 games with player BFG9k and zero ordinary Date tags at or after 2013 (49,865 have authored UTCDate at or after 2013; it is deliberately not substituted for the different Date contract). Both agree with the native query receipts. All lanes were given the identical corpus and query predicate, not a different prefiltered input. PGN's separately measured disposable index preparation was 2.125 s, 14,956,230 bytes; PlyByte and SI4 use the indexes from prior admitted build. Query timings are independently warmed, not paired speed rankings:
+
+| Query | Exact agreed count | PGN median (seconds) | PlyByte median (seconds) | SI4 median (seconds) |
+|---|---:|---:|---:|---:|
+| Player | 78 | 0.921 | 0.188 | 0.010 |
+| Year (ordinary Date ≥2013) | 0 | 0.002 | 0.030 | 0.004 |
+| Exact position (mainline) | 29,505 | 1.251 | 0.067 | 0.181 |
+| Queenless material (mainline) | 21,387 | 1.425 | 0.595 | 0.305 |
+| Player AND exact position | 75 | 1.061 | 0.216 | 0.015 |
+| Opening explorer (first occurrence) | 29,505 | 0.892 | 0.299 | 0.274 |
+
+The overall selected five-format run intentionally exited 2 (HOLD), although the three valid formats retained measured results. Both Brett-generated ChessBase families failed strict target-native normalization: each had 50,000 differing additional/ECO/names/provenance groups, plus 50,000 time-control groups for 2CBH. A separate three-game disposable diagnostic from this exact corpus proved genuine authored metadata omission independent of the normalization gate: both standalone Brett and native CBVault re-export omitted BlackRatingDiff, WhiteRatingDiff, Opening, Termination, TimeControl, UTCDate and UTCTime in each of the three; overlapping header values were unchanged. Strict independent verification rejected both outputs. This is an unsupported strict fidelity scope, not evidence about corrupted moves or relative performance. The application never ranked these failed lanes, changed the admission allowlist, silently stripped this corpus, or published their outputs. An eventual explicitly user-consented portable projection/subset comparison must have its own named contract, exact source selection and independent complete parity.
+
+External receipt validator confirmed same original input SHA before/after, no leftover scratch, no guard interruption, 171.42 s total wall time. This run shows measured PlyByte benefits for exact-position search on one real workload and measured tradeoffs elsewhere; it is not a universal claim, and no 1M/10M result is extrapolated.

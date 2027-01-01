@@ -18,6 +18,21 @@
 
 Status: M1 developer-preview foundation accepted at qualified production checkpoint 5e71a0b; The current candidate adds native ChessBase and SCID reading, fresh SI4 directory output, optional independently verified Brett CBH/2CBH/SI4 writing and integrated read/query/write comparisons. Real format conversion, inspection and logical verification are implemented in the shared native core and CLI; the GPUI desktop uses that core. Final platform qualification and release acceptance remain pending. See the [M1 product guide and qualification](docs/m1-product.md) for current evidence and limitations. Not a stable release.
 
+## Compare your database formats
+
+Choose **Compare formats** alongside **Convert** to evaluate the same authored PGN sample stored as PGN, PlyByte, SCID4 or admitted ChessBase families. One local run separately reports storage, verified construction, complete logical reads and native queries. Only genuinely equivalent, verified full-read work receives a comparative speed highlight; unsupported or mismatched lanes remain visible. No cloud upload, no data replacement, and no universal fastest claim. Requested 100K/1M/10M presets report the actual admitted corpus and resource limitations.
+
+CLI example (the existing scratch directory must have the selected budget plus free-space reserve):
+
+```sh
+plybridge --json benchmark-formats games.pgn \
+  --formats pgn,plybyte,si4 --records 100000 --runs 3 \
+  --scratch-dir /path/to/local/scratch --scratch-mib 2048 \
+  --receipt comparison.json
+```
+
+The same-corpus suite is a development candidate; see its [methodology and limitations](docs/benchmarks.md#same-corpus-format-suite) and [OpenSpec change](openspec/changes/compare-identical-database-formats/proposal.md).
+
 - [First preview capability and integrated comparison workbench](docs/first-preview.md)
 - [Architecture](docs/architecture.md)
 - [Product development roadmap](docs/roadmap.md)
