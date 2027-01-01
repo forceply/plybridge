@@ -68,6 +68,9 @@ fn bogus_success_or_mutating_reference_is_never_ranked() {
         let path = dir.path().join(format!("{name}-receipt.json"));
         export_benchmark_receipt(&path, &b).unwrap();
         let bytes = fs::read(&path).unwrap();
+        let mut expected = serde_json::to_vec_pretty(&b).unwrap();
+        expected.push(b'\n');
+        assert_eq!(bytes, expected);
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
             serde_json::to_value(&b).unwrap()

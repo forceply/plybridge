@@ -169,7 +169,7 @@ struct Workspace {
     query_benchmark_report: Option<core::QueryBenchmarkReport>,
     latest_benchmark: bool,
     benchmark_status: Option<String>,
-    benchmark_receipt_status: Option<String>,
+    action_feedback: Option<String>,
     benchmark_receipt_focus: FocusHandle,
     target: core::Format,
     cbtool: Option<PathBuf>,
@@ -182,6 +182,7 @@ struct Workspace {
     source_focus: FocusHandle,
     destination_focus: FocusHandle,
     receipt_focus: FocusHandle,
+    brett_receipt_focus: FocusHandle,
     operation_focus: FocusHandle,
     restore_source_focus: bool,
     dark: bool,
@@ -223,7 +224,7 @@ impl Workspace {
             query_benchmark_report: None,
             latest_benchmark: false,
             benchmark_status: None,
-            benchmark_receipt_status: None,
+            action_feedback: None,
             benchmark_receipt_focus: cx.focus_handle(),
             target: core::Format::Pgn,
             cbtool: None,
@@ -236,6 +237,7 @@ impl Workspace {
             source_focus: cx.focus_handle(),
             destination_focus: cx.focus_handle(),
             receipt_focus: cx.focus_handle(),
+            brett_receipt_focus: cx.focus_handle(),
             operation_focus: cx.focus_handle(),
             restore_source_focus: false,
             dark,
@@ -314,7 +316,7 @@ impl Workspace {
         self.query_benchmark_report = None;
         self.latest_benchmark = false;
         self.benchmark_status = None;
-        self.benchmark_receipt_status = None;
+        self.action_feedback = None;
         self.policy = core::Policy::Strict;
         self.cbtool = None;
         self.show_details = false;
@@ -369,7 +371,12 @@ impl Workspace {
         let plan = match self.preflight() {
             Ok(p) => p,
             Err(e) => {
-                self.status = e.to_string();
+                let message = format!("Cannot start conversion: {e}");
+                if self.latest_benchmark || self.receipt.is_some() || self.brett_receipt.is_some() {
+                    self.action_feedback = Some(message);
+                } else {
+                    self.status = message;
+                }
                 cx.notify();
                 return;
             }
@@ -380,7 +387,7 @@ impl Workspace {
         self.query_benchmark_report = None;
         self.latest_benchmark = false;
         self.benchmark_status = None;
-        self.benchmark_receipt_status = None;
+        self.action_feedback = None;
         let cbtool = self.cbtool.clone();
         self.status = if cbtool.is_some() {
             "Starting independent CBTool conversion…"
@@ -468,7 +475,12 @@ impl Workspace {
         let plan = match core::plan_brett_write(&source, &destination, format, &helper) {
             Ok(plan) => plan,
             Err(e) => {
-                self.status = e.to_string();
+                let message = format!("Cannot start Brett writer: {e}");
+                if self.latest_benchmark || self.receipt.is_some() || self.brett_receipt.is_some() {
+                    self.action_feedback = Some(message);
+                } else {
+                    self.status = message;
+                }
                 cx.notify();
                 return;
             }
@@ -479,7 +491,7 @@ impl Workspace {
         self.query_benchmark_report = None;
         self.latest_benchmark = false;
         self.benchmark_status = None;
-        self.benchmark_receipt_status = None;
+        self.action_feedback = None;
         self.status = "Starting explicit strict Brett writer…".into();
         let cancel = core::Cancel::default();
         self.operation_progress = Default::default();
@@ -529,7 +541,7 @@ impl Workspace {
         self.benchmark_report = None;
         self.query_benchmark_report = None;
         self.latest_benchmark = true;
-        self.benchmark_receipt_status = None;
+        self.action_feedback = None;
         self.status = if writer.is_some() {
             "Comparing verified fresh SI4 writes…"
         } else if reference.is_some() {
@@ -581,7 +593,7 @@ impl Workspace {
         self.benchmark_report = None;
         self.query_benchmark_report = None;
         self.latest_benchmark = true;
-        self.benchmark_receipt_status = None;
+        self.action_feedback = None;
         self.status = "Verifying representative database queries…".into();
         self.benchmark_status = Some(self.status.clone());
         let cancel = core::Cancel::default();
@@ -1764,7 +1776,7 @@ impl Render for Workspace {
                                         .map(|r| core::export_benchmark_receipt(&path, r))
                                 };
                                 if let Some(saved) = saved {
-                                    this.benchmark_receipt_status = Some(match saved {
+                                    this.action_feedback = Some(match saved {
                                         Ok(()) => "Benchmark receipt saved.".into(),
                                         Err(e) => format!("Receipt export failed: {e}"),
                                     });
@@ -1775,9 +1787,9 @@ impl Render for Workspace {
                 ),
             );
         }
-        if let Some(message) = &self.benchmark_receipt_status {
+        if let Some(message) = &self.action_feedback {
             details = details.child(
-                LiveRegion::new("benchmark-receipt-status", message.clone()).font_semibold(),
+                LiveRegion::new("workspace-action-feedback", message.clone()).font_semibold(),
             );
         }
         if let Some(notices) = prior_notices {
@@ -2072,23 +2084,28 @@ impl Render for Workspace {
                             "Export Brett receipt"
                         })
                         .h(control_height)
+                        .track_focus(&self.brett_receipt_focus)
                         .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(path) = rfd::FileDialog::new()
+                            let path = rfd::FileDialog::new()
                                 .set_title("Export Brett writer receipt")
                                 .set_parent(window)
                                 .set_file_name("brett-write-receipt.json")
-                                .save_file()
+                                .save_file();
+                            this.brett_receipt_focus.focus(window, cx);
+                            if let Some(path) = path
                                 && let Some(receipt) = &this.brett_receipt
                             {
                                 let message = match core::export_brett_receipt(&path, receipt) {
+                                    Ok(()) if this.latest_benchmark => {
+                                        "Earlier Brett receipt exported.".into()
+                                    }
                                     Ok(()) => "Brett receipt exported.".into(),
+                                    Err(e) if this.latest_benchmark => {
+                                        format!("Earlier Brett receipt export failed: {e}")
+                                    }
                                     Err(e) => format!("Receipt export failed: {e}"),
                                 };
-                                if this.latest_benchmark {
-                                    this.benchmark_receipt_status = Some(message);
-                                } else {
-                                    this.status = message;
-                                }
+                                this.action_feedback = Some(message);
                                 cx.notify();
                             }
                         })),
@@ -2117,14 +2134,16 @@ impl Render for Workspace {
                                 && let Some(receipt) = &this.receipt
                             {
                                 let message = match core::export_receipt(&path, receipt) {
+                                    Ok(()) if this.latest_benchmark => {
+                                        "Earlier conversion receipt exported.".into()
+                                    }
                                     Ok(()) => "Receipt exported.".into(),
+                                    Err(e) if this.latest_benchmark => {
+                                        format!("Earlier conversion receipt export failed: {e}")
+                                    }
                                     Err(e) => format!("Receipt export failed: {e}"),
                                 };
-                                if this.latest_benchmark {
-                                    this.benchmark_receipt_status = Some(message);
-                                } else {
-                                    this.status = message;
-                                }
+                                this.action_feedback = Some(message);
                                 cx.notify();
                             }
                         })),
@@ -2235,6 +2254,7 @@ impl Render for Workspace {
                                 this.cbtool = None;
                                 // The previous receipt/verification belongs to the old route.
                                 this.receipt = None;
+                                this.action_feedback = None;
                                 this.status = "Output format changed.".into();
                                 cx.notify();
                             }
@@ -2283,6 +2303,7 @@ impl Render for Workspace {
                                 this.destination = Some(path);
                                 this.completed_route = None;
                                 this.receipt = None;
+                                this.action_feedback = None;
                                 this.status = match this.preflight() {
                                     Ok(_) => "Ready to convert.".into(),
                                     Err(e) => format!("Preflight: {e}"),
@@ -2311,12 +2332,13 @@ impl Render for Workspace {
                 .child(Label::new(if self.cbtool.is_some() {"Driver: independent CBTool (verified PGN projection)"} else {"Driver: native CBVault"}))
                 .child(div().h_flex().flex_wrap().gap_2()
                     .child(reveal.wrap(Button::new("native-conversion-driver").label("Use native CBVault").h(control_height).disabled(busy || self.cbtool.is_none()).on_click(cx.listener(|this,_,_,cx| {
-                        this.cbtool = None; this.receipt = None; this.status = "Native CBVault selected.".into(); cx.notify();
+                        this.cbtool = None; this.receipt = None; this.action_feedback = None; this.status = "Native CBVault selected.".into(); cx.notify();
                     }))))
                     .child(reveal.wrap(Button::new("cbtool-conversion-driver").label("Choose installed CBTool…").h(control_height).disabled(busy).on_click(cx.listener(|this,_,window,cx| {
                         if let Some(path) = rfd::FileDialog::new().set_title("Select trusted installed CBTool").set_parent(window).pick_file() {
                             this.cbtool = Some(path);
                             this.receipt = None;
+                            this.action_feedback = None;
                             this.status = "Independent CBTool selected. Authorize projection before starting.".into();
                             cx.notify();
                         }
@@ -2388,6 +2410,7 @@ impl Render for Workspace {
                                 core::Policy::Strict
                             };
                             this.receipt = None;
+                            this.action_feedback = None;
                             this.status = "Fidelity policy updated.".into();
                             cx.notify();
                         })),

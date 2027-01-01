@@ -60,6 +60,9 @@ fn actual_query_suite_pgn_and_native_formats() {
     let receipt = td.path().join("query-benchmark.json");
     export_query_benchmark_receipt(&receipt, &report).unwrap();
     let bytes = fs::read(&receipt).unwrap();
+    let mut expected = serde_json::to_vec_pretty(&report).unwrap();
+    expected.push(b'\n');
+    assert_eq!(bytes, expected);
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
         serde_json::to_value(&report).unwrap()

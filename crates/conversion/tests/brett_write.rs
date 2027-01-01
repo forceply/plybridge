@@ -1,5 +1,6 @@
 use plybridge_conversion::{
-    Cancel, Format, Outcome, Phase, execute_brett_write, plan_brett_write, verify_brett_write,
+    Cancel, Format, Outcome, Phase, execute_brett_write, export_brett_receipt, plan_brett_write,
+    verify_brett_write,
 };
 use std::{fs, path::PathBuf};
 
@@ -56,6 +57,15 @@ fn actual_isolated_brett_output_all_three_and_rich_refusal() {
         let r = execute_brett_write(plan, &c, |_| {});
         assert_eq!(r.outcome, Outcome::Completed, "{r:#?}");
         assert!(r.staging_residue.is_none());
+        let receipt = root.path().join(format!("family-{index}-receipt.json"));
+        export_brett_receipt(&receipt, &r).unwrap();
+        let bytes = fs::read(&receipt).unwrap();
+        let mut expected = serde_json::to_vec_pretty(&r).unwrap();
+        expected.push(b'\n');
+        assert_eq!(bytes, expected);
+        assert!(export_brett_receipt(&receipt, &r).is_err());
+        assert_eq!(fs::read(&receipt).unwrap(), bytes);
+        fs::remove_file(&receipt).unwrap();
         let v = r.verification.unwrap();
         assert!(v.logical.equal);
         assert_eq!(v.logical.permitted_losses.fields, 0);

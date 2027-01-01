@@ -466,6 +466,9 @@ fn receipt_export_is_non_replacing() {
     assert_eq!(r.outcome, Outcome::Completed);
     export_receipt(&receipt, &r).unwrap();
     let bytes = fs::read(&receipt).unwrap();
+    let mut expected = serde_json::to_vec_pretty(&r).unwrap();
+    expected.push(b'\n');
+    assert_eq!(bytes, expected);
     let parsed: Receipt = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(parsed.outcome, Outcome::Completed);
     assert!(export_receipt(&receipt, &r).is_err());
@@ -500,6 +503,9 @@ fn benchmark_receipt_retains_exact_report_and_never_replaces() {
     let destination = dir.path().join("read-benchmark.json");
     export_benchmark_receipt(&destination, &report).unwrap();
     let bytes = fs::read(&destination).unwrap();
+    let mut expected = serde_json::to_vec_pretty(&report).unwrap();
+    expected.push(b'\n');
+    assert_eq!(bytes, expected);
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
         serde_json::to_value(&report).unwrap()

@@ -89,6 +89,9 @@ fn actual_strict_same_corpus_three_format_matrix() {
     let receipt = td.path().join("receipt.json");
     export_format_suite_receipt(&receipt, &report).unwrap();
     let before = fs::read(&receipt).unwrap();
+    let mut expected = serde_json::to_vec_pretty(&report).unwrap();
+    expected.push(b'\n');
+    assert_eq!(before, expected);
     let reopened: FormatSuiteReport = serde_json::from_slice(&before).unwrap();
     assert_eq!(reopened.canonical_sha256, report.canonical_sha256);
     assert!(export_format_suite_receipt(&receipt, &report).is_err());

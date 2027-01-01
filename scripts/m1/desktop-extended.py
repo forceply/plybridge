@@ -892,6 +892,25 @@ try:
         assert has("Query benchmark complete: 6 of 6 workloads verified"), "Save action replaced current benchmark identity"
         checks["keyboard_query_receipt"] = True
         screenshot("desktop-query-benchmark-saved.png")
+        # Export the older conversion separately and return through Compare.
+        # Neither the separate suite nor the receipt feedback is allowed to
+        # replace the most recent Convert benchmark's identity.
+        earlier = directory / "desktop-earlier-conversion.json"
+        press("Export earlier conversion receipt")
+        dialog("Export receipt", earlier)
+        wait(lambda: has("Earlier conversion receipt exported.") and earlier.is_file(), "Earlier conversion receipt not saved")
+        wait(lambda: "Export earlier conversion receipt" in focused(), "Earlier conversion receipt chooser focus not restored")
+        earlier_report = json.loads(earlier.read_text())
+        assert earlier_report["outcome"] == "completed" and earlier_report["verification"]["equal"]
+        assert "cases" not in earlier_report
+        assert has("Query benchmark complete: 6 of 6 workloads verified")
+        press("Compare formats")
+        wait(lambda: selected_format("Compare formats") and has("Start format benchmark"), "Mode switch failed")
+        assert not has("Query benchmark complete:") and not has("Earlier conversion receipt exported.")
+        press("Convert")
+        wait(lambda: selected_format("Convert") and has("Query benchmark complete: 6 of 6 workloads verified"), "Convert benchmark was not restored")
+        assert has("Earlier conversion receipt exported.") and has("Save query benchmark receipt…")
+        checks["benchmark_mode_isolation"] = True
         # Actual bundled standalone MIT helper, selected from the app's
         # trusted test installation beside the desktop executable.
         assert (desktop.parent / "brett-format-driver").is_file()
@@ -907,6 +926,15 @@ try:
         assert result["logical"]["equal"] and result["logical"]["source_records"] == 1
         checks["keyboard_brett_writer"] = True
         screenshot("desktop-brett-writer.png")
+        brett_receipt = directory / "desktop-brett-writer-receipt.json"
+        press("Export Brett receipt")
+        dialog("Export Brett writer receipt", brett_receipt)
+        wait(lambda: has("Brett receipt exported.") and brett_receipt.is_file(), "Brett writer receipt not saved")
+        wait(lambda: "Export Brett receipt" in focused(), "Brett receipt chooser focus not restored")
+        saved_brett = json.loads(brett_receipt.read_text())
+        assert saved_brett["outcome"] == "completed" and saved_brett["verification"]["logical"]["equal"]
+        assert has("Brett writer Completed; exact portable verification passed.")
+        checks["keyboard_brett_writer_receipt"] = True
         press("Hide more drivers")
         # Select the bundled independent helper for a truly comparable
         # comment-free export workflow. No native chooser should be needed.
@@ -1054,6 +1082,19 @@ try:
         assert hashlib.sha256(long_source.read_bytes()).hexdigest() == long_hash
         checks["gui_cancel"] = True
         screenshot("desktop-cancelled.png")
+        # Cancel a real read benchmark on the same sufficiently large actual
+        # source; earlier cancelled conversion evidence remains separately
+        # exportable, and no incomplete benchmark is fabricated as a receipt.
+        press("Benchmark read")
+        wait(lambda: has("Cancel operation") and has("Working on database"), "No active read benchmark cancellation action")
+        press("Cancel operation")
+        wait(lambda: has("Benchmark cancelled."), "Read benchmark did not report cancellation", 30)
+        assert has("Export earlier conversion receipt") and not has("Save benchmark receipt…")
+        assert not has("Benchmark completed:")
+        assert hashlib.sha256(long_source.read_bytes()).hexdigest() == long_hash
+        assert not cancelled.exists()
+        checks["gui_benchmark_cancel"] = True
+        screenshot("desktop-benchmark-cancelled.png")
         # Dedicated native same-corpus benchmark: real dialog, disabled
         # invalid configurations, two strict formats, and 200% keyboard.
         press("Compare formats")
