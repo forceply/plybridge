@@ -834,6 +834,103 @@ impl Render for Workspace {
         // The same named source action and focus handle survive state changes.
         let Some(info) = &self.inspection else {
             let has_source = self.source.is_some();
+            // Two real entry points rather than one generic empty form. The
+            // comparison task uses the very same mode transition as its tab.
+            // Preserve the source action identity / focus return contract.
+            if !has_source && !busy {
+                let convert = div()
+                    .id("welcome-convert-task")
+                    .v_flex()
+                    .gap_4()
+                    .min_w_0()
+                    .w_full()
+                    .p_5()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().muted)
+                    .child(Icon::new(IconName::FolderOpen).size(px(38. * scale)))
+                    .child(
+                        Label::new("Convert chess databases")
+                            .id("convert-empty-title")
+                            .text_2xl()
+                            .line_height(rems(1.8))
+                            .font_semibold(),
+                    )
+                    .child(Label::new("Change database formats.").id("convert-empty-subtitle"))
+                    .child(reveal.wrap(source_button.primary().h(px(58. * scale)).w_full()));
+                let compare = div()
+                    .id("welcome-compare-task")
+                    .v_flex()
+                    .gap_4()
+                    .min_w_0()
+                    .w_full()
+                    .p_5()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().muted)
+                    .child(Icon::new(gpui_kit::assets::IconName::ChartBar).size(px(38. * scale)))
+                    .child(
+                        Label::new("Benchmark databases")
+                            .id("compare-empty-title")
+                            .text_2xl()
+                            .line_height(rems(1.8))
+                            .font_semibold(),
+                    )
+                    .child(Label::new("Compare the same games.").id("compare-empty-subtitle"))
+                    .child(
+                        reveal.wrap(
+                            Button::new("welcome-compare")
+                                .label("Compare database formats")
+                                .large()
+                                .h(px(58. * scale))
+                                .w_full()
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    this.switch_mode(WorkspaceMode::Compare, w, cx)
+                                })),
+                        ),
+                    );
+                let horizontal = window.viewport_size().width >= px(900. * scale);
+                let tasks = if horizontal {
+                    div()
+                        .id("welcome-task-layout")
+                        .h_flex()
+                        .gap_4()
+                        .w_full()
+                        .child(convert.flex_1())
+                        .child(compare.flex_1())
+                } else {
+                    div()
+                        .id("welcome-task-layout")
+                        .v_flex()
+                        .gap_4()
+                        .w_full()
+                        .child(convert)
+                        .child(compare)
+                };
+                return root.child(
+                    div().id("convert-empty-workspace").v_flex().w_full().items_center()
+                        .pt(px((window.viewport_size().height.as_f32() * 0.16).min(108. * scale)))
+                        .child(
+                            div().id("welcome-tasks").v_flex().w_full().max_w(px(980. * scale)).gap_4()
+                                .child(tasks)
+                                .child(
+                                    div().id("welcome-supported-formats").h_flex().flex_wrap()
+                                        .justify_center().items_center().gap_2()
+                                        .child(Tag::secondary().child(Label::new("PGN").id("welcome-pgn")))
+                                        .child(Tag::secondary().child(Label::new("PlyByte").id("welcome-plybyte")))
+                                        .child(Tag::secondary().child(Label::new("ChessBase").id("welcome-cbh")))
+                                        .child(Tag::secondary().child(Label::new("SCID").id("welcome-scid")))
+                                )
+                                .child(
+                                    div().id("welcome-privacy").v_flex().items_center().gap_1()
+                                        .child(Label::new("Files stay on your device.").id("empty-local-privacy"))
+                                        .child(Label::new("Outputs are verified without replacing existing files.").id("empty-verification"))
+                                ),
+                        ),
+                ).into_any_element();
+            }
             let mut welcome = Empty::new()
                 .flex_none()
                 .items_start()
@@ -1028,6 +1125,78 @@ impl Render for Workspace {
             Some(count) => format!("{source_format_name} · {count} records"),
             None => format!("{source_format_name} · total not counted"),
         };
+        // A real in-progress state, not an inactive destination form.
+        // Keep the current source, worker phase and cancellation prominent;
+        // no guessed percentages (total source count may be unknown).
+        if busy {
+            return root
+                .child(
+                    div()
+                        .id("convert-active-workspace")
+                        .v_flex()
+                        .w_full()
+                        .items_center()
+                        .pt(px(
+                            (window.viewport_size().height.as_f32() * 0.12).min(84. * scale)
+                        ))
+                        .child(
+                            div()
+                                .id("convert-active-card")
+                                .v_flex()
+                                .w_full()
+                                .max_w(px(780. * scale))
+                                .gap_4()
+                                .p_5()
+                                .rounded_lg()
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().muted)
+                                .child(
+                                    Label::new("Working on database")
+                                        .id("active-operation-heading")
+                                        .text_2xl()
+                                        .line_height(rems(1.8))
+                                        .font_semibold(),
+                                )
+                                .child(
+                                    Label::new(source_label)
+                                        .id("active-source-name")
+                                        .text_xl()
+                                        .font_semibold(),
+                                )
+                                .child(Label::new(source_info).id("active-source-format"))
+                                .child(
+                                    Progress::new("conversion-progress")
+                                        .loading(true)
+                                        .with_size(gpui_kit::component::Size::Size(px(14. * scale)))
+                                        .accessibility_label("Operation in progress"),
+                                )
+                                .child(
+                                    LiveRegion::new("conversion-status", self.status.clone())
+                                        .font_semibold()
+                                        .text_lg(),
+                                )
+                                .child(
+                                    reveal.wrap(
+                                        Button::new("cancel")
+                                            .label("Cancel operation")
+                                            .large()
+                                            .h(px(52. * scale))
+                                            .w_full()
+                                            .track_focus(&self.operation_focus)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if let Some(c) = &this.cancel {
+                                                    c.cancel();
+                                                    this.status = "Cancellation requested…".into();
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    ),
+                                ),
+                        ),
+                )
+                .into_any_element();
+        }
         let can_loss = self.inspection.as_ref().is_some_and(|i| {
             i.driver.format.native_source()
                 || (i.driver.format == core::Format::PlyByte
@@ -1075,14 +1244,12 @@ impl Render for Workspace {
         let newer_benchmark = self.benchmark_report.is_some()
             || self.query_benchmark_report.is_some()
             || benchmark_failure;
+        let has_result = self.receipt.is_some()
+            || self.brett_receipt.is_some()
+            || self.benchmark_report.is_some()
+            || self.query_benchmark_report.is_some()
+            || benchmark_failure;
         let mut details = div().v_flex().gap_2();
-        if benchmark_failure {
-            details = details.child(
-                Label::new(self.status.clone())
-                    .id("benchmark-failure-outcome")
-                    .font_semibold(),
-            );
-        }
         if let Some(r) = &self.receipt {
             if let Some(e) = &r.external_execution {
                 technical = technical.child(Label::new(format!(
@@ -1393,50 +1560,53 @@ impl Render for Workspace {
                         .child(previous),
                 );
             } else {
-                details = details.child(previous);
+                technical = technical.child(
+                    div()
+                        .id("conversion-verification-detail")
+                        .v_flex()
+                        .gap_1()
+                        .child(Label::new("Verification details").font_semibold())
+                        .child(previous),
+                );
+                if r.source_coverage.deleted != 0
+                    || r.source_coverage.nonplayable != 0
+                    || r.source_coverage.metadata_incomplete_records != 0
+                {
+                    details = details.child(
+                        Label::new(format!(
+                            "Source coverage: {} deleted · {} nonplayable · {} metadata-limited",
+                            r.source_coverage.deleted,
+                            r.source_coverage.nonplayable,
+                            r.source_coverage.metadata_incomplete_records
+                        ))
+                        .id("material-coverage-summary"),
+                    );
+                }
+                details = details.child(
+                    Label::new(format!(
+                        "{} records processed · {:.3} s",
+                        r.written_records,
+                        r.elapsed_ms as f64 / 1000.
+                    ))
+                    .id("conversion-measured-summary")
+                    .text_lg(),
+                );
             }
         }
-        let mut primary_action = div().v_flex().gap_2();
-        if busy {
-            primary_action = primary_action
-                .child(
-                    Progress::new("conversion-progress")
-                        .loading(true)
-                        .with_size(gpui_kit::component::Size::Size(px(6. * scale)))
-                        .accessibility_label("Operation in progress"),
-                )
-                .child(
-                    reveal.wrap(
-                        Button::new("cancel")
-                            .label("Cancel operation")
-                            .h(control_height)
-                            .track_focus(&self.operation_focus)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(c) = &this.cancel {
-                                    c.cancel();
-                                    this.status = "Cancellation requested…".into();
-                                    cx.notify();
-                                }
-                            })),
-                    ),
-                );
-        } else {
-            primary_action = primary_action.child(
-                reveal.wrap(
-                    Button::new("convert")
-                        .label("Start conversion")
-                        .large()
-                        .h(px(52. * scale))
-                        .w_full()
-                        .track_focus(&self.operation_focus)
-                        .primary()
-                        // Keep the real action disabled for invalid or already-created destinations.
-                        // Start still independently rechecks path admission against races.
-                        .disabled(self.preflight().is_err())
-                        .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
-                ),
-            );
-        }
+        let primary_action = div().v_flex().gap_2().child(
+            reveal.wrap(
+                Button::new("convert")
+                    .label("Start conversion")
+                    .large()
+                    .h(px(52. * scale))
+                    .w_full()
+                    .track_focus(&self.operation_focus)
+                    .primary()
+                    // Preserve exact preflight including completed output collision.
+                    .disabled(self.preflight().is_err())
+                    .on_click(cx.listener(|this, _, window, cx| this.start(window, cx))),
+            ),
+        );
         let mut actions = div().h_flex().flex_wrap().items_center().gap_2();
         if !busy {
             actions = actions.child(
@@ -1957,8 +2127,10 @@ impl Render for Workspace {
             .p_3()
             .child(destination_card)
             .child(div().w_full().h_px().bg(border))
-            .child(primary_action)
-            .child(status);
+            .child(primary_action);
+        if !has_result {
+            inspector = inspector.child(status);
+        }
         let route_error = if !busy && self.destination.is_some() {
             self.preflight().err()
         } else {
@@ -2070,13 +2242,11 @@ impl Render for Workspace {
                     ),
             );
         }
+        if has_result {
+            result = result
+                .child(LiveRegion::new("conversion-status", self.status.clone()).font_semibold());
+        }
         result = result.child(details);
-        let has_result = !busy
-            && (self.receipt.is_some()
-                || self.brett_receipt.is_some()
-                || self.benchmark_report.is_some()
-                || self.query_benchmark_report.is_some()
-                || benchmark_failure);
         let shown = info.preview.len();
         let preview_title = if info.preview_complete {
             format!("Game preview · {shown} records")

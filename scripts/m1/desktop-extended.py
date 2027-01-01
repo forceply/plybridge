@@ -487,6 +487,13 @@ try:
         assert not has("Choose destination…") and not has("Start conversion") and not has("Source game preview"), "Inactive conversion controls in welcome state"
         checks["empty_source_first"] = True
         assert_visible_toolbar_icons("desktop-welcome.png", "Dark appearance")
+        # New welcome task is a real second entry point, not decorative copy.
+        assert enabled_button("Compare database formats")
+        press("Compare database formats")
+        wait(lambda: selected_format("Compare formats") and has("Start format benchmark"), "Welcome comparison entry did not open the actual tool")
+        press("Convert")
+        wait(lambda: selected_format("Convert") and enabled_button("Open source…"), "Welcome conversion entry did not restore")
+        checks["welcome_both_real_tasks"] = True
         baseline_windows = set(windows(".*"))
         # A real open dialog is cancelled, then reopened using keyboard traversal.
         press("Open source…")
@@ -564,6 +571,30 @@ try:
         assert hashlib.sha256(source.read_bytes()).hexdigest() == before
         checks["source_unchanged"] = True
         screenshot("desktop-reverse.png")
+        # Additional authored realistic-length preview: 24 distinct game
+        # headers, three legal opening sequences and distinct results. Not a
+        # replacement for any small strict conversion or receipt fixture.
+        populated = directory / "populated-preview.pgn"
+        openings = ["1. e4 e5 2. Nf3 Nc6", "1. d4 d5 2. c4 e6", "1. Nf3 Nf6 2. g3 d5"]
+        results = ["1-0", "0-1", "1/2-1/2"]
+        corpus = []
+        for index in range(1, 25):
+            seq = openings[(index - 1) % len(openings)]
+            score = results[(index - 1) % len(results)]
+            corpus.append(
+                f'[Event "Training round {index:02}"]\n[Site "PlyBridge synthetic"]\n'
+                f'[Date "2026.01.{index:02}"]\n[Round "{index}"]\n'
+                f'[White "Synthetic White {index:02}"]\n[Black "Synthetic Black {index:02}"]\n'
+                f'[Result "{score}"]\n\n{seq} {score}\n\n'
+            )
+        populated.write_text("".join(corpus), encoding="utf-8")
+        populated_hash = hashlib.sha256(populated.read_bytes()).hexdigest()
+        press("Open source…")
+        dialog("Open source", populated)
+        wait(lambda: has("Synthetic White 01") and has("Game preview · 24 records"), "Populated 24-game preview not displayed")
+        screenshot("desktop-populated-preview.png")
+        assert hashlib.sha256(populated.read_bytes()).hexdigest() == populated_hash
+        checks["populated_real_game_preview"] = True
         # Select the fresh SCID folder destination in the same real workspace.
         si4_source = directory / "si4-source.pgn"
         si4 = directory / "converted.scid4"
@@ -725,7 +756,8 @@ try:
         dialog("Choose destination", cancelled)
         wait(lambda: has("Ready to convert."), "Cancellation destination preflight missing")
         press("Start conversion")
-        wait(lambda: has("Cancel operation"), "No Cancel button during conversion")
+        wait(lambda: has("Cancel operation") and has("Working on database"), "No real active-workspace Cancel button during conversion")
+        assert not has("Choose destination…") and not has("Start conversion"), "Inactive route controls crowd the real running state"
         screenshot("desktop-conversion-running.png")
         press("Cancel operation")
         wait(lambda: has("Cancelled:"), "No cancelled terminal outcome", 30)
