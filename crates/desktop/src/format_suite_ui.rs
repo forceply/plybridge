@@ -5,6 +5,7 @@ use super::*;
 use gpui_kit::component::progress::Progress as NativeProgress;
 use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
 use gpui_kit::component::tag::Tag;
+use gpui_kit::prelude::FluentBuilder as _;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -272,7 +273,11 @@ impl Workspace {
         self.poll(mailbox, window, cx);
     }
 
-    pub(super) fn render_format_suite(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_format_suite(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let scale = self.scale as f32 / 100.;
         let h = px(44. * scale);
         let busy = self.busy();
