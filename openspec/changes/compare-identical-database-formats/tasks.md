@@ -7,7 +7,8 @@
 - [x] Unit/fixture tests unequal content and membership, unsupported annotations, cancellation, resource/collision/symlink cleanup, scale/actual count.
 - [ ] Actual native CLI and desktop synthetic workflow with keyboard/200%/AT tree and screenshots; independent review of layout and source.
 - [x] Record exact 100K five-format authored fixture results, including prior invalid output and corrected-helper independent parity.
-- [ ] Separately qualify representative real data, preserving unsupported authored fields.
+- [x] Separately qualify representative real 50K CC0 comparison: three strictly admitted formats, two invalid/unranked due to verified authored metadata omissions.
+- [ ] Consider a separately authorized portable projection benchmark for non-equivalent source fields; do not relax the strict default.
 - [ ] Add process-isolated peak memory comparisons using identical work; current shared-process trials cannot attribute retained memory to a single format.
 - [ ] Qualify 1M then 10M on suitable isolated hardware and explicit budgets. List currently unsupported query index/writer large-source lanes without changing safety limits.
 - [ ] Strict OpenSpec, fmt, Clippy, tests and normal public nonpublishing CI; no release without separate owner approval.
