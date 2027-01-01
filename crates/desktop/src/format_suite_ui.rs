@@ -131,8 +131,11 @@ fn repeat_label(runs: usize) -> String {
     }
 }
 
-fn heading(text: &'static str) -> Label {
+fn heading(id: impl Into<ElementId>, text: &'static str) -> Label {
+    // Label::new normally keys accessibility by its call site. A shared
+    // helper must not give multiple section headings the same node identity.
     Label::new(text)
+        .id(id)
         .text_xl()
         .line_height(rems(1.6))
         .font_semibold()
@@ -241,7 +244,8 @@ impl Workspace {
         let busy = self.busy();
         let reveal = &self.focus_reveal;
         let source_card = card(cx)
-            .child(heading("1. Source PGN"))
+            .id("suite-source-card")
+            .child(heading("suite-source-heading", "1. Source PGN"))
             .child(
                 Label::new(
                     self.suite
@@ -321,7 +325,8 @@ impl Workspace {
             );
         }
         let mut format_card = card(cx)
-            .child(heading("2. Formats"))
+            .id("suite-formats-card")
+            .child(heading("suite-formats-heading", "2. Formats"))
             .child(Label::new("PGN baseline · always included").font_semibold())
             .child(formats);
         if self
@@ -380,7 +385,8 @@ impl Workspace {
         }
         let needs_folder = self.suite.record_limit > 100_000 && self.suite.scratch_parent.is_none();
         let mut settings = card(cx)
-            .child(heading("3. Scale and resources"))
+            .id("suite-settings-card")
+            .child(heading("suite-settings-heading", "3. Scale and resources"))
             .child(sizes)
             .child(
                 Label::new(format!(
@@ -511,7 +517,7 @@ impl Workspace {
                 .disabled(!self.suite.ready())
                 .on_click(cx.listener(|this, _, w, cx| this.start_format_suite(w, cx)))
         };
-        let action_card = card(cx).bg(cx.theme().muted)
+        let action_card = card(cx).id("suite-action-card").bg(cx.theme().muted)
             .child(reveal.wrap(action.w_full()))
             .child(LiveRegion::new("format-suite-status", self.suite_status.clone()).font_semibold())
             .child(Label::new("Storage, verified preparation, full read and six query workflows. Temporary outputs are removed."));
@@ -530,6 +536,7 @@ impl Workspace {
             .gap_3()
             .child(
                 Label::new("Compare database formats")
+                    .id("suite-page-heading")
                     .text_2xl()
                     .line_height(rems(1.8))
                     .font_semibold(),
@@ -548,11 +555,15 @@ impl Workspace {
         report: &core::FormatSuiteReport,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let selected = grouped(report.selected_records);
         let requested = grouped(report.requested_records);
         let mut result = card(cx)
-            .child(heading("Format comparison results"))
+            .id("suite-result-card")
+            .child(heading(
+                "suite-results-heading",
+                "Format comparison results",
+            ))
             .child(
                 Label::new(format!(
                     "Same corpus: {selected} games · requested up to {requested}"
@@ -607,9 +618,13 @@ impl Workspace {
             .flatten();
         let wide_summary = window.viewport_size().width >= px(980. * self.scale as f32 / 100.);
         let mut summary = div()
+            .id("suite-comparison-summary")
             .v_flex()
             .gap_2()
-            .child(heading("Format comparison summary"));
+            .child(heading(
+                "suite-summary-heading",
+                "Format comparison summary",
+            ));
         for (index, lane) in report.lanes.iter().enumerate() {
             let format = Label::new(format!(
                 "{} — {}",
@@ -764,7 +779,7 @@ impl Workspace {
                 .w(if wide { relative(0.48) } else { relative(1.) })
                 .child(
                     Label::new(format!(
-                        "{} — {}",
+                        "{} evidence — {}",
                         format_name(lane.format),
                         status_name(lane.status)
                     ))
@@ -873,17 +888,24 @@ impl Workspace {
                                 query.operation,
                                 status_name(query.status)
                             ))
-                            .font_semibold(),
+                            .font_semibold()
+                            .id(("suite-query-operation", index * 100 + qindex)),
                         )
-                        .child(Label::new(format!(
-                            "Count / statistics: {} · first page: {}",
-                            seconds(query.median_count_or_statistics_seconds),
-                            seconds(query.median_first_page_seconds)
-                        )));
+                        .child(
+                            Label::new(format!(
+                                "Count / statistics: {} · first page: {}",
+                                seconds(query.median_count_or_statistics_seconds),
+                                seconds(query.median_first_page_seconds)
+                            ))
+                            .id(("suite-query-metrics", index * 100 + qindex)),
+                        );
                     if query.status != core::BenchmarkStatus::Valid
                         && let Some(reason) = &query.reason
                     {
-                        row = row.child(Label::new(reason.clone()));
+                        row = row.child(
+                            Label::new(reason.clone())
+                                .id(("suite-query-reason", index * 100 + qindex)),
+                        );
                     }
                     lane_card = lane_card.child(row);
                 }

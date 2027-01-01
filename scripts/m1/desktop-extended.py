@@ -26,6 +26,8 @@ focus_geometry_minheight = None
 def wait(fn, description, seconds=20):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise AssertionError(f"Desktop exited ({proc.returncode}) while waiting: {description}; see desktop-extended.log")
         value = fn()
         if value:
             return value
@@ -123,6 +125,16 @@ def assert_focus_visible(name, min_height):
     raise AssertionError(f"Focused control not fully visible: {name}, rect={last}, viewport={width}×{height}")
 
 
+def assert_unique_format_labels(names):
+    # Actual accessible labels, not just substring presence. A GPUI call-site
+    # collision can panic in debug or silently omit a heading in release.
+    observed = nodes()
+    for name in names:
+        matches = [n for n in observed if n["role"] == "label" and (n["name"] == name or n["text"] == name)]
+        assert len(matches) == 1, f"Expected one accessible label {name!r}, got {len(matches)}"
+    checks.setdefault("format_suite_unique_labels", []).append(list(names))
+
+
 def assert_format_summary_visible():
     # These are real accessible summary labels, not matching buried detailed
     # query cards. Both must be in the client viewport at the same time.
@@ -132,16 +144,17 @@ def assert_format_summary_visible():
         data, accessibles = at.tree(app)
         bounds = {}
         for item, node in zip(data, accessibles):
-            if item["name"] not in names:
+            name = item["name"] if item["name"] in names else item["text"]
+            if item["role"] != "label" or name not in names:
                 continue
             component = node.get_component_iface()
             if component is None:
                 continue
             rect = component.get_extents(at.Atspi.CoordType.WINDOW)
-            value = {"name": item["name"], "role": item["role"], "x": rect.x, "y": rect.y,
+            value = {"name": name, "role": item["role"], "x": rect.x, "y": rect.y,
                      "width": rect.width, "height": rect.height}
             if in_viewport(value, width, height, 16):
-                bounds[item["name"]] = value
+                bounds[name] = value
         return bounds if len(bounds) == len(names) else None
     observed = wait(visible, "Both format summary rows not simultaneously visible", 5)
     checks.setdefault("format_suite_summary_geometry", []).append(
@@ -248,7 +261,8 @@ try:
         receipt = directory / "receipt.json"
         shutil.copyfile(fixture, source)
         before = hashlib.sha256(source.read_bytes()).hexdigest()
-        proc = subprocess.Popen([str(desktop)], cwd=directory, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        proc = subprocess.Popen([str(desktop)], cwd=directory, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                env={**os.environ, "RUST_BACKTRACE": "1"})
         app = wait(lambda: at.app_for_pid(proc.pid), "No accessible GPUI application", 35)
         main_window = wait(lambda: windows("^PlyBridge.*Convert$"), "No GPUI window")[0]
         xdo("windowsize", main_window, 1160, 820)
@@ -482,6 +496,8 @@ try:
         press("Compare formats")
         wait(lambda: has("Compare database formats"), "Dedicated format comparison workspace missing")
         assert selected_format("Compare formats")
+        assert_unique_format_labels(("Compare database formats", "1. Source PGN", "2. Formats",
+                                     "3. Scale and resources", "PGN baseline · always included"))
         assert disabled_button("Start format benchmark"), "Benchmark enabled without source"
         assert not has("Choose destination…"), "Conversion controls leaked into comparison workspace"
         screenshot("desktop-format-suite-welcome.png")
@@ -511,6 +527,8 @@ try:
         wait(lambda: has(str(suite_scratch)), "Explicit scratch folder missing")
         press("Resource options")
         wait(lambda: has("1 run"), "Resource options missing")
+        assert_unique_format_labels(("1. Source PGN", "2. Formats", "3. Scale and resources",
+                                     "Maximum scratch space (not preallocated)", "Repeated measured read and query runs"))
         press("1 run")
         wait(lambda: has("2 GiB scratch limit · 1 run"), "Run selection not applied")
         press("Hide resource options")
@@ -527,6 +545,8 @@ try:
         wait(lambda: has("Same corpus: 2 games") and has("PGN — Verified") and has("PlyByte — Verified"), "Same-corpus verified comparison evidence missing")
         assert has("Source unchanged.") and has("Temporary benchmark files removed.")
         assert has("Format comparison summary")
+        assert_unique_format_labels(("Format comparison results", "Format comparison summary",
+                                     "PGN — Verified", "PlyByte — Verified"))
         assert has("Storage:") and has("Full read — Verified") and has("Queries — independently timed; not ranked")
         assert has("Fastest measured read"), "No admitted comparable read timing"
         assert not has("Builder:"), "Technical evidence should not obscure comparison summary"
@@ -537,6 +557,9 @@ try:
         screenshot("desktop-format-suite-results.png")
         key("Return")
         wait(lambda: has("Builder:") and has("Opening explorer (first mainline occurrence)"), "Detailed query and driver evidence missing")
+        assert_unique_format_labels(("Format comparison results", "Format comparison summary",
+                                     "PGN — Verified", "PlyByte — Verified",
+                                     "PGN evidence — Verified", "PlyByte evidence — Verified"))
         assert has("Count / statistics:") and has("first page:")
         assert has("Canonical logical digest:")
         press("Hide comparison evidence")
