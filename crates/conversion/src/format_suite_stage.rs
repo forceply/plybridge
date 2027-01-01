@@ -159,7 +159,7 @@ fn measure(root: &Path, budget: u64) -> Result<()> {
 /// Drop stops and joins the watcher before the owned tempdir is removed. The
 /// observer only cancels its own linked token; the caller remains reusable.
 pub(crate) struct SuiteStage {
-    dir: tempfile::TempDir,
+    dir: Option<tempfile::TempDir>,
     budget: u64,
     cancel: Cancel,
     guard: Cancel,
@@ -211,7 +211,7 @@ impl SuiteStage {
                 }
             })?;
         Ok(Self {
-            dir,
+            dir: Some(dir),
             budget,
             cancel: scoped,
             guard,
@@ -221,7 +221,7 @@ impl SuiteStage {
         })
     }
     pub(crate) fn root(&self) -> &Path {
-        self.dir.path()
+        self.dir.as_ref().expect("open scratch tree").path()
     }
     pub(crate) fn cancel(&self) -> &Cancel {
         &self.cancel
@@ -240,13 +240,53 @@ impl SuiteStage {
         }
         self.cancel.check().map_err(Into::into)
     }
+    fn stop_watcher(&mut self) -> bool {
+        let _ = self.stop.send(());
+        self.watcher
+            .take()
+            .is_none_or(|watcher| watcher.join().is_ok())
+    }
+    /// Explicitly close on every ordinary operation result, not only success.
+    /// TempDir Drop remains a best-effort fallback during unwinding.
+    pub(crate) fn close(mut self) -> Result<()> {
+        let path = self.root().to_path_buf();
+        let watched = self.stop_watcher();
+        self.dir
+            .take()
+            .expect("owned scratch tree")
+            .close()
+            .map_err(|e| {
+                fail(format!(
+                    "Could not remove owned scratch {}: {e}",
+                    path.display()
+                ))
+            })?;
+        match path.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Ok(_) => {
+                return Err(fail(format!(
+                    "Owned scratch cleanup incomplete: {}",
+                    path.display()
+                )));
+            }
+            Err(e) => {
+                return Err(fail(format!(
+                    "Unable to verify scratch cleanup at {}: {e}",
+                    path.display()
+                )));
+            }
+        }
+        if !watched {
+            return Err(fail(
+                "Scratch observer panicked; cleanup completed but monitoring not qualified",
+            ));
+        }
+        Ok(())
+    }
 }
 impl Drop for SuiteStage {
     fn drop(&mut self) {
-        let _ = self.stop.send(());
-        if let Some(watcher) = self.watcher.take() {
-            let _ = watcher.join();
-        }
+        let _ = self.stop_watcher();
     }
 }
 fn record_issue(issue: &Mutex<Option<String>>, guard: &Cancel, message: String) {

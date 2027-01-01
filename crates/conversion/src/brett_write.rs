@@ -284,13 +284,14 @@ fn target_coverage_ok(c: &SourceCoverage, format: Format, count: u64) -> bool {
             || c.metadata_incomplete_records == 0)
 }
 
-fn compare_family(
-    a: Logical,
-    coverage: SourceCoverage,
-    folder: &Path,
-    format: Format,
-    cancel: &Cancel,
-) -> Result<BrettWriteVerification> {
+struct ReadFamily {
+    logical: Logical,
+    target_coverage: SourceCoverage,
+    target_normalizations: Losses,
+    family_bytes: u64,
+    family_members: Vec<String>,
+}
+fn read_family(folder: &Path, format: Format, cancel: &Cancel) -> Result<ReadFamily> {
     let (header, family_bytes, family_members) = exact_family(folder, format)?;
     let mut b = Logical::new();
     let mut target_coverage = SourceCoverage::default();
@@ -344,14 +345,47 @@ fn compare_family(
             target_coverage
         )));
     }
-    let mut logical = comparison(a, b, Policy::Strict, Losses::default(), coverage);
-    logical.digest_schema = DIGEST_SCHEMA.into();
-    Ok(BrettWriteVerification {
-        logical,
+    Ok(ReadFamily {
+        logical: b,
         target_coverage,
         target_normalizations,
         family_bytes,
         family_members,
+    })
+}
+
+/// Reuse the exact admitted writer readback normalization, without rereading
+/// the canonical source inside a full-read benchmark trial.
+pub(crate) fn target_family_digest(
+    folder: &Path,
+    format: Format,
+    cancel: &Cancel,
+) -> Result<Logical> {
+    Ok(read_family(folder, format, cancel)?.logical)
+}
+
+fn compare_family(
+    a: Logical,
+    coverage: SourceCoverage,
+    folder: &Path,
+    format: Format,
+    cancel: &Cancel,
+) -> Result<BrettWriteVerification> {
+    let target = read_family(folder, format, cancel)?;
+    let mut logical = comparison(
+        a,
+        target.logical,
+        Policy::Strict,
+        Losses::default(),
+        coverage,
+    );
+    logical.digest_schema = DIGEST_SCHEMA.into();
+    Ok(BrettWriteVerification {
+        logical,
+        target_coverage: target.target_coverage,
+        target_normalizations: target.target_normalizations,
+        family_bytes: target.family_bytes,
+        family_members: target.family_members,
     })
 }
 
