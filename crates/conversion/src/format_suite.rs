@@ -395,13 +395,20 @@ fn build_lane(
                 Some(Phase::Finalizing) => "finalizing",
                 None => "admission / staged input preparation",
             };
-            let verified = receipt.verification.as_ref().is_some_and(|v| v.logical.equal);
+            let verified = receipt
+                .verification
+                .as_ref()
+                .is_some_and(|v| v.logical.equal);
             // Failed lanes remain invalid; this is diagnostic context only,
             // not an accepted readback or eligible timing.
-            invalidate_lane(lane, BenchmarkStatus::Invalid, format!(
-                "Brett writer failed during {phase} (readback verified: {verified}; staging residue: {}): {reason}",
-                receipt.staging_residue.is_some()
-            ));
+            invalidate_lane(
+                lane,
+                BenchmarkStatus::Invalid,
+                format!(
+                    "Brett writer failed during {phase} (readback verified: {verified}; staging residue: {}): {reason}",
+                    receipt.staging_residue.is_some()
+                ),
+            );
             return Ok(());
         }
         if let Some(v) = receipt.verification {

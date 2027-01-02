@@ -175,9 +175,7 @@ fn stream_hash(
     copy: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<(u64, String)> {
-    let mut input = BufReader::new(
-        File::open(path).map_err(|e| io_failure("open hash input", e))?,
-    );
+    let mut input = BufReader::new(File::open(path).map_err(|e| io_failure("open hash input", e))?);
     let mut output = copy
         .map(|p| OpenOptions::new().create_new(true).write(true).open(p))
         .transpose()
@@ -187,7 +185,9 @@ fn stream_hash(
     let mut buf = [0u8; 65536];
     loop {
         cancel.check()?;
-        let got = input.read(&mut buf).map_err(|e| io_failure("read hash input", e))?;
+        let got = input
+            .read(&mut buf)
+            .map_err(|e| io_failure("read hash input", e))?;
         if got == 0 {
             break;
         }
@@ -204,7 +204,8 @@ fn stream_hash(
         }
     }
     if let Some(w) = output {
-        w.sync_all().map_err(|e| io_failure("sync staged source copy", e))?;
+        w.sync_all()
+            .map_err(|e| io_failure("sync staged source copy", e))?;
     }
     Ok((n, format!("{:x}", sha.finalize())))
 }
@@ -241,7 +242,9 @@ fn strict_source(path: &Path, cancel: &Cancel) -> Result<(Logical, SourceCoverag
 
 fn exact_family(folder: &Path, format: Format) -> Result<(PathBuf, u64, Vec<String>)> {
     if !regular(
-        &folder.symlink_metadata().map_err(|e| io_failure("Brett family directory metadata", e))?,
+        &folder
+            .symlink_metadata()
+            .map_err(|e| io_failure("Brett family directory metadata", e))?,
         true,
     ) {
         return Err(fail("Output is not a regular family directory"));
@@ -249,9 +252,13 @@ fn exact_family(folder: &Path, format: Format) -> Result<(PathBuf, u64, Vec<Stri
     let expected = members(format)?;
     let mut seen = Vec::new();
     let mut bytes = 0u64;
-    for entry in fs::read_dir(folder).map_err(|e| io_failure("enumerate Brett family directory", e))? {
+    for entry in
+        fs::read_dir(folder).map_err(|e| io_failure("enumerate Brett family directory", e))?
+    {
         let e = entry.map_err(|e| io_failure("read Brett family directory entry", e))?;
-        let meta = e.path().symlink_metadata()
+        let meta = e
+            .path()
+            .symlink_metadata()
             .map_err(|e| io_failure("Brett family member metadata", e))?;
         let name = e
             .file_name()
@@ -277,7 +284,8 @@ fn exact_family(folder: &Path, format: Format) -> Result<(PathBuf, u64, Vec<Stri
     let header = folder.join(expected[0]);
     if format == Format::ChessBase2 {
         let mut prefix = [0u8; 12];
-        File::open(&header).map_err(|e| io_failure("open Brett 2CBH generation header", e))?
+        File::open(&header)
+            .map_err(|e| io_failure("open Brett 2CBH generation header", e))?
             .read_exact(&mut prefix)
             .map_err(|e| io_failure("read Brett 2CBH generation header", e))?;
         if prefix[8] != 0x26 {
@@ -535,7 +543,10 @@ fn run_writer(
     cancel: &Cancel,
 ) -> Result<()> {
     cancel.check()?;
-    let log_file = OpenOptions::new().write(true).create_new(true).open(log)
+    let log_file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(log)
         .map_err(|e| io_failure("create Brett diagnostics file", e))?;
     let mut command = Command::new(helper);
     command
@@ -563,7 +574,11 @@ fn run_writer(
         }
         let status = match observed_exit.take() {
             Some(status) => Some(status),
-            None => running.0.as_mut().expect("child live").try_wait()
+            None => running
+                .0
+                .as_mut()
+                .expect("child live")
+                .try_wait()
                 .map_err(|e| io_failure("poll Brett child exit", e))?,
         };
         if let Some(status) = status {
@@ -573,7 +588,8 @@ fn run_writer(
                 let mut bounded = Vec::new();
                 File::open(log)
                     .map_err(|e| io_failure("open failed Brett diagnostics", e))?
-                    .take(4096).read_to_end(&mut bounded)
+                    .take(4096)
+                    .read_to_end(&mut bounded)
                     .map_err(|e| io_failure("read failed Brett diagnostics", e))?;
                 let mut diagnostic = String::from_utf8_lossy(&bounded).into_owned();
                 // Do not return arbitrary lengthy diagnostics.
@@ -614,8 +630,13 @@ fn run_writer(
                 // Once exit is actually observed, the live scan is no
                 // longer relevant. Never accept its partial count; route to
                 // the ordinary exit-status/final-scan path immediately.
-                if let Some(status) = running.0.as_mut().expect("child live").try_wait()
-                .map_err(|e| io_failure("poll Brett child exit", e))? {
+                if let Some(status) = running
+                    .0
+                    .as_mut()
+                    .expect("child live")
+                    .try_wait()
+                    .map_err(|e| io_failure("poll Brett child exit", e))?
+                {
                     observed_exit = Some(status);
                     return Err(fail("Brett child exited during live observation"));
                 }
@@ -624,8 +645,13 @@ fn run_writer(
                 if start.elapsed() > MAX_WALL {
                     return Err(fail("Brett writer exceeded 10-minute bound"));
                 }
-                if let Some(status) = running.0.as_mut().expect("child live").try_wait()
-                .map_err(|e| io_failure("poll Brett child exit", e))? {
+                if let Some(status) = running
+                    .0
+                    .as_mut()
+                    .expect("child live")
+                    .try_wait()
+                    .map_err(|e| io_failure("poll Brett child exit", e))?
+                {
                     observed_exit = Some(status);
                     return Err(fail("Brett child exited during live observation"));
                 }
@@ -663,7 +689,8 @@ fn execute_inner(
     )?;
     receipt.executable_sha256 = Some(
         stream_hash(&p.helper, MAX_SOURCE, None, cancel)
-            .map_err(|e| operation_failure("initial Brett helper hash", e))?.1,
+            .map_err(|e| operation_failure("initial Brett helper hash", e))?
+            .1,
     );
     let stage = tempfile::Builder::new()
         .prefix(".plybridge-brett-")
@@ -678,7 +705,8 @@ fn execute_inner(
         let copied = owned.join("source.pgn");
         let family = owned.join("family");
         let scratch = owned.join("scratch");
-        fs::create_dir(&family).map_err(|e| io_failure("create staged Brett family directory", e))?;
+        fs::create_dir(&family)
+            .map_err(|e| io_failure("create staged Brett family directory", e))?;
         fs::create_dir(&scratch).map_err(|e| io_failure("create Brett scratch directory", e))?;
         let (bytes, source_sha) = stream_hash(&p.source, MAX_SOURCE, Some(&copied), cancel)
             .map_err(|e| operation_failure("copy and hash Brett source", e))?;
@@ -706,7 +734,9 @@ fn execute_inner(
             records: 0,
         });
         let verification = compare_family(digest, coverage, &family, p.destination_format, cancel)
-            .map_err(|e| operation_failure("independently reopen and verify staged Brett family", e))?;
+            .map_err(|e| {
+                operation_failure("independently reopen and verify staged Brett family", e)
+            })?;
         let equal = verification.logical.equal;
         receipt.verification = Some(verification);
         if !equal {
@@ -733,7 +763,8 @@ fn execute_inner(
             ));
         }
         if stream_hash(&p.helper, MAX_SOURCE, None, cancel)
-            .map_err(|e| operation_failure("final Brett helper hash", e))?.1
+            .map_err(|e| operation_failure("final Brett helper hash", e))?
+            .1
             != *receipt.executable_sha256.as_ref().expect("helper hash")
         {
             return Err(fail(
@@ -757,8 +788,12 @@ fn execute_inner(
             .map_err(|e| io_failure("open verified Brett family directory for sync", e))?
             .sync_all()
             .map_err(|e| io_failure("sync verified Brett family directory", e))?;
-        si4_output::rename_no_replace(&family, &p.destination)
-            .map_err(|e| io_failure("publish verified Brett family with atomic no-replace rename", e))?;
+        si4_output::rename_no_replace(&family, &p.destination).map_err(|e| {
+            io_failure(
+                "publish verified Brett family with atomic no-replace rename",
+                e,
+            )
+        })?;
         // Already published complete verified directory; do not misreport
         // durability warnings as a rollback or failure.
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -835,14 +870,20 @@ mod monitor_tests {
 
     #[test]
     fn diagnostic_context_preserves_raw_os_error_and_cancellation() {
-        let error = io_failure("publish verified family", std::io::Error::from_raw_os_error(5));
+        let error = io_failure(
+            "publish verified family",
+            std::io::Error::from_raw_os_error(5),
+        );
         assert!(error.message.starts_with("publish verified family: "));
         assert!(error.message.contains("os error 5"));
         assert!(!error.cancelled);
-        let cancelled = operation_failure("copy source", Failure {
-            message: "Cancelled".into(),
-            cancelled: true,
-        });
+        let cancelled = operation_failure(
+            "copy source",
+            Failure {
+                message: "Cancelled".into(),
+                cancelled: true,
+            },
+        );
         assert!(cancelled.cancelled);
         assert_eq!(cancelled.message, "Cancelled");
     }
