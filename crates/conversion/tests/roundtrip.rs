@@ -83,6 +83,38 @@ fn real_native_roundtrip_and_golden_expectations() {
     assert!(fs::read_to_string(&export).unwrap().contains("{after e4}"));
 }
 #[test]
+fn progress_totals_describe_only_the_verified_phase() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("games.pgn");
+    let database = dir.path().join("games.pbyte");
+    fixture(&source);
+    let mut updates = Vec::new();
+    let p = plan(
+        &source,
+        Format::Pgn,
+        &database,
+        Format::PlyByte,
+        Policy::Strict,
+    )
+    .unwrap();
+    let receipt = execute(p, &Cancel::default(), |p| updates.push(p));
+    assert_eq!(receipt.outcome, Outcome::Completed);
+    assert_eq!(receipt.written_records, 3);
+    let verification: Vec<_> = updates
+        .iter()
+        .filter(|p| matches!(p.phase, Phase::Verifying))
+        .collect();
+    assert_eq!(verification.first().unwrap().records, 0);
+    assert_eq!(verification.last().unwrap().records, 3);
+    assert!(verification.iter().all(|p| p.total_records == Some(3)));
+    assert!(
+        updates
+            .iter()
+            .filter(|p| !matches!(p.phase, Phase::Verifying))
+            .all(|p| p.total_records.is_none())
+    );
+}
+#[test]
 fn malformed_unsupported_cancellation_and_conflict() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("bad.pgn");
@@ -434,6 +466,9 @@ fn receipt_export_is_non_replacing() {
     assert_eq!(r.outcome, Outcome::Completed);
     export_receipt(&receipt, &r).unwrap();
     let bytes = fs::read(&receipt).unwrap();
+    let mut expected = serde_json::to_vec_pretty(&r).unwrap();
+    expected.push(b'\n');
+    assert_eq!(bytes, expected);
     let parsed: Receipt = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(parsed.outcome, Outcome::Completed);
     assert!(export_receipt(&receipt, &r).is_err());
@@ -456,4 +491,32 @@ fn incorrect_explicit_move_indicators_never_publish() {
         );
         assert!(!b.exists());
     }
+}
+
+#[test]
+fn benchmark_receipt_retains_exact_report_and_never_replaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.pgn");
+    fixture(&source);
+    let before = fs::read(&source).unwrap();
+    let report = benchmark_read(&source, Format::Pgn, 1, &Cancel::default(), |_| {}).unwrap();
+    let destination = dir.path().join("read-benchmark.json");
+    export_benchmark_receipt(&destination, &report).unwrap();
+    let bytes = fs::read(&destination).unwrap();
+    let mut expected = serde_json::to_vec_pretty(&report).unwrap();
+    expected.push(b'\n');
+    assert_eq!(bytes, expected);
+    let reopened: BenchmarkReport = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reopened.schema_version, report.schema_version);
+    assert_eq!(reopened.reference_digest, report.reference_digest);
+    assert_eq!(reopened.reference_records, report.reference_records);
+    assert_eq!(reopened.lanes.len(), report.lanes.len());
+    for (actual, original) in reopened.lanes.iter().zip(&report.lanes) {
+        assert_eq!(actual.status, original.status);
+        assert_eq!(actual.reason, original.reason);
+    }
+    assert!(export_benchmark_receipt(&source, &report).is_err());
+    assert_eq!(fs::read(&source).unwrap(), before);
+    assert!(export_benchmark_receipt(&destination, &report).is_err());
+    assert_eq!(fs::read(&destination).unwrap(), bytes);
 }

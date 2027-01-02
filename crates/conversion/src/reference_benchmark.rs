@@ -317,6 +317,7 @@ pub(crate) fn stage_cbtool_conversion(
     });
     progress(Progress {
         phase: Phase::Writing,
+        total_records: None,
         records: 0,
     });
     run_external(
@@ -330,6 +331,7 @@ pub(crate) fn stage_cbtool_conversion(
     )?;
     progress(Progress {
         phase: Phase::Verifying,
+        total_records: None,
         records: 0,
     });
     let original = verify(&p.source, format, output, Format::Pgn, p.policy, cancel)?;
@@ -519,6 +521,7 @@ pub fn benchmark_export(
                         if ordinal.is_multiple_of(4096) {
                             progress(Progress {
                                 phase: Phase::Writing,
+                                total_records: None,
                                 records: ordinal,
                             });
                         }

@@ -17,7 +17,6 @@ use chessdb::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -377,7 +376,11 @@ fn build_lane(
                 return Ok(());
             }
         };
-        let receipt = execute_brett_write(p, stage.cancel(), &mut *progress);
+        let mut last_phase = None;
+        let receipt = execute_brett_write(p, stage.cancel(), |update| {
+            last_phase = Some(update.phase);
+            progress(update);
+        });
         lane.report.builder_executable_sha256 = receipt.executable_sha256.clone();
         fail_if_interrupted(stage, user)?;
         if receipt.outcome != Outcome::Completed {
@@ -386,7 +389,26 @@ fn build_lane(
             } else {
                 receipt.errors.join("; ")
             };
-            invalidate_lane(lane, BenchmarkStatus::Invalid, reason);
+            let phase = match last_phase {
+                Some(Phase::Writing) => "writing",
+                Some(Phase::Verifying) => "verifying",
+                Some(Phase::Finalizing) => "finalizing",
+                None => "admission / staged input preparation",
+            };
+            let verified = receipt
+                .verification
+                .as_ref()
+                .is_some_and(|v| v.logical.equal);
+            // Failed lanes remain invalid; this is diagnostic context only,
+            // not an accepted readback or eligible timing.
+            invalidate_lane(
+                lane,
+                BenchmarkStatus::Invalid,
+                format!(
+                    "Brett writer failed during {phase} (readback verified: {verified}; staging residue: {}): {reason}",
+                    receipt.staging_residue.is_some()
+                ),
+            );
             return Ok(());
         }
         if let Some(v) = receipt.verification {
@@ -504,6 +526,7 @@ fn read_trials(
             fail_if_interrupted(stage, user)?;
             progress(Progress {
                 phase: Phase::Verifying,
+                total_records: None,
                 records: 0,
             });
             let start = Instant::now();
@@ -943,18 +966,7 @@ fn run_suite(
 /// Export only the local result receipt, atomically create a new destination.
 /// Never truncate a user-selected existing file.
 pub fn export_format_suite_receipt(path: &Path, report: &FormatSuiteReport) -> Result<()> {
-    crate::absent(path)?;
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    serde_json::to_writer_pretty(&mut file, report).map_err(|e| fail(e.to_string()))?;
-    file.write_all(b"\n")?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(path)
-        .map_err(|e| fail(e.error.to_string()))?;
-    Ok(())
+    crate::export_json_receipt(path, report)
 }
 
 #[cfg(test)]

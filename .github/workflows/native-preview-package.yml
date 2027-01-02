@@ -137,7 +137,7 @@ jobs:
           root="$PWD/results/preview-extracted/PlyBridge-preview"
           desktop="$root/$(python -c 'import json;print(json.load(open("results/preview/package-evidence.json"))["entrypoints"]["desktop"])')"
           cli="$root/$(python -c 'import json;print(json.load(open("results/preview/package-evidence.json"))["entrypoints"]["cli"])')"
-          xvfb-run -a -s '-screen 0 1440x1000x24' dbus-run-session -- /usr/bin/python3 scripts/m1/desktop-extended.py "$desktop" "$cli" results/preview-desktop
+          xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- /usr/bin/python3 scripts/m1/desktop-extended.py "$desktop" "$cli" results/preview-desktop
       - name: Upload verified native review package (not a release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

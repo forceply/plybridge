@@ -2,6 +2,8 @@
 //! correctness admission, disk guard, timing and result status; the desktop
 //! never invents a comparison or implicitly authorizes source data loss.
 use super::*;
+use gpui_kit::component::table::{Table, TableBody, TableCell, TableHead, TableHeader, TableRow};
+use gpui_kit::component::tag::Tag;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -131,6 +133,49 @@ fn repeat_label(runs: usize) -> String {
     }
 }
 
+fn short_query_name(operation: &str) -> &str {
+    match operation {
+        "Player (either colour, folded exact name)" => "Player",
+        "Year at or after given year" => "Year",
+        "Exact position (mainline)" => "Position",
+        "Queenless material (both sides, mainline)" => "Material",
+        "Player AND exact position" => "Player + position",
+        "Opening explorer (first mainline occurrence)" => "Opening explorer",
+        _ => operation,
+    }
+}
+
+fn query_metric(case: Option<&core::FormatSuiteQueryCase>) -> String {
+    case.map_or_else(
+        || "Unavailable".into(),
+        |case| match case.median_count_or_statistics_seconds {
+            Some(t)
+                if matches!(
+                    case.status,
+                    core::BenchmarkStatus::Valid | core::BenchmarkStatus::Scoped
+                ) && case.membership_sha256.is_some()
+                    && t.is_finite()
+                    && t >= 0. =>
+            {
+                if case.status == core::BenchmarkStatus::Scoped {
+                    format!("Scoped · {}", seconds(Some(t)))
+                } else {
+                    seconds(Some(t))
+                }
+            }
+            _ if matches!(
+                case.status,
+                core::BenchmarkStatus::Valid | core::BenchmarkStatus::Scoped
+            ) && case.membership_sha256.is_none() =>
+            {
+                "Not verified".into()
+            }
+            _ if case.status == core::BenchmarkStatus::Valid => "Verified · Not measured".into(),
+            _ => status_name(case.status).into(),
+        },
+    )
+}
+
 fn heading(id: impl Into<ElementId>, text: &'static str) -> Label {
     // Label::new normally keys accessibility by its call site. A shared
     // helper must not give multiple section headings the same node identity.
@@ -202,7 +247,16 @@ impl Workspace {
 
     fn suite_changed(&mut self, cx: &mut Context<Self>) {
         self.suite.clear_report();
-        self.suite_status = "Review the benchmark settings.".into();
+        self.suite_status = if self.suite.source.is_none() {
+            "Choose a benchmark PGN."
+        } else if self.suite.formats.len() < 2 {
+            "Select another format to compare."
+        } else if self.suite.record_limit > 100_000 && self.suite.scratch_parent.is_none() {
+            "Choose a scratch folder for this scale."
+        } else {
+            "Ready to compare."
+        }
+        .into();
         cx.notify();
     }
 
@@ -217,6 +271,7 @@ impl Workspace {
         self.suite.clear_report();
         self.suite_status = "Preparing a verified same-corpus comparison…".into();
         let cancel = core::Cancel::default();
+        self.operation_progress = Default::default();
         self.cancel = Some(cancel.clone());
         let mailbox = Arc::new(Mutex::new(Mailbox::default()));
         let worker = mailbox.clone();
@@ -238,62 +293,94 @@ impl Workspace {
         self.poll(mailbox, window, cx);
     }
 
-    pub(super) fn render_format_suite(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_format_suite(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        pinned: bool,
+    ) -> Stateful<Div> {
         let scale = self.scale as f32 / 100.;
         let h = px(44. * scale);
         let busy = self.busy();
         let reveal = &self.focus_reveal;
+        let source_button = reveal.wrap(
+            Button::new("suite-source")
+                .label("Open benchmark PGN…")
+                .icon(IconName::FolderOpen)
+                .h(h)
+                .when(self.suite.source.is_none(), |button| button.primary())
+                .disabled(busy)
+                .track_focus(&self.suite_source_focus)
+                .on_click(cx.listener(|this, _, w, cx| {
+                    let path = rfd::FileDialog::new()
+                        .set_title("PlyBridge — Open benchmark PGN")
+                        .set_parent(w)
+                        .add_filter("Portable Game Notation", &["pgn"])
+                        .pick_file();
+                    this.suite_source_focus.focus(w, cx);
+                    if let Some(path) = path {
+                        // Do not accept a different format based on a misleading name.
+                        // The core still performs full strict authored PGN admission.
+                        match core::detect(&path) {
+                            Ok(core::Format::Pgn) => {
+                                this.suite.source = Some(path);
+                                this.suite_changed(cx);
+                            }
+                            _ => {
+                                this.suite.source = None;
+                                this.suite.clear_report();
+                                this.suite_status = "Select an authored PGN source file.".into();
+                                cx.notify();
+                            }
+                        }
+                    }
+                })),
+        );
         let source_card = card(cx)
             .id("suite-source-card")
-            .child(heading("suite-source-heading", "1. Source PGN"))
             .child(
-                Label::new(
-                    self.suite
-                        .source
-                        .as_deref()
-                        .map_or_else(|| "No PGN selected".into(), name),
-                )
-                .font_semibold(),
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .v_flex()
+                            .min_w_0()
+                            .gap_1()
+                            .child(heading("suite-source-heading", "Source PGN"))
+                            .child(
+                                Label::new(
+                                    self.suite
+                                        .source
+                                        .as_deref()
+                                        .map_or_else(|| "No PGN selected".into(), name),
+                                )
+                                .id("suite-source-name")
+                                .font_semibold(),
+                            ),
+                    )
+                    .child(source_button),
             )
-            .child(
-                reveal.wrap(
-                    Button::new("suite-source")
-                        .label("Open benchmark PGN…")
-                        .h(h)
-                        .primary()
-                        .disabled(busy)
-                        .track_focus(&self.suite_source_focus)
-                        .on_click(cx.listener(|this, _, w, cx| {
-                            let path = rfd::FileDialog::new()
-                                .set_title("PlyBridge — Open benchmark PGN")
-                                .set_parent(w)
-                                .add_filter("Portable Game Notation", &["pgn"])
-                                .pick_file();
-                            this.suite_source_focus.focus(w, cx);
-                            if let Some(path) = path {
-                                // Do not accept a different format based on a misleading name.
-                                // The core still performs full strict authored PGN admission.
-                                match core::detect(&path) {
-                                    Ok(core::Format::Pgn) => {
-                                        this.suite.source = Some(path);
-                                        this.suite_changed(cx);
-                                    }
-                                    _ => {
-                                        this.suite.source = None;
-                                        this.suite.clear_report();
-                                        this.suite_status =
-                                            "Select an authored PGN source file.".into();
-                                        cx.notify();
-                                    }
-                                }
-                            }
-                        })),
-                ),
-            )
-            .child(Label::new(
-                "All formats use exactly the same selected games. Source is never modified.",
-            ));
-        let mut formats = div().h_flex().flex_wrap().gap_2();
+            .when(
+                self.suite.report.is_none() && self.suite.source.is_none(),
+                |card| {
+                    card.child(
+                        Label::new("Same games in every format. Source stays unchanged.")
+                            .id("suite-source-scope"),
+                    )
+                },
+            );
+        // At ordinary widths two format tiles per row avoid four giant blank
+        // buttons. At enlarged/narrow widths stack without shrinking the text.
+        let two_tiles = window.viewport_size().width >= px(740. * scale);
+        let mut formats = if two_tiles {
+            div().h_flex().flex_wrap().gap_2()
+        } else {
+            div().v_flex().gap_2()
+        };
         for (format, id, label) in [
             (core::Format::PlyByte, "suite-plybyte", "Compare PlyByte"),
             (core::Format::Scid4, "suite-scid", "Compare SCID4"),
@@ -305,11 +392,26 @@ impl Workspace {
             ),
         ] {
             let chosen = self.suite.formats.contains(&format);
+            let visible = match format {
+                core::Format::PlyByte => "PlyByte · Compact",
+                core::Format::Scid4 => "SCID4",
+                core::Format::ChessBase => "ChessBase CBH",
+                core::Format::ChessBase2 => "ChessBase 2CBH",
+                _ => label,
+            };
             formats = formats.child(
                 reveal.wrap(
                     Button::new(id)
-                        .label(label)
+                        .label(visible)
+                        .accessibility_label(label)
+                        .icon(if chosen {
+                            IconName::Check
+                        } else {
+                            IconName::Square
+                        })
                         .h(h)
+                        .w(relative(if two_tiles { 0.48 } else { 1.0 }))
+                        .text_base()
                         .selected(chosen)
                         .toggled(chosen)
                         .disabled(busy)
@@ -326,8 +428,12 @@ impl Workspace {
         }
         let mut format_card = card(cx)
             .id("suite-formats-card")
-            .child(heading("suite-formats-heading", "2. Formats"))
-            .child(Label::new("PGN baseline · always included").font_semibold())
+            .child(heading("suite-formats-heading", "Formats"))
+            .child(
+                Label::new("PGN baseline · always included")
+                    .id("suite-baseline")
+                    .font_semibold(),
+            )
             .child(formats);
         if self
             .suite
@@ -386,7 +492,7 @@ impl Workspace {
         let needs_folder = self.suite.record_limit > 100_000 && self.suite.scratch_parent.is_none();
         let mut settings = card(cx)
             .id("suite-settings-card")
-            .child(heading("suite-settings-heading", "3. Scale and resources"))
+            .child(heading("suite-settings-heading", "Scale and resources"))
             .child(sizes)
             .child(
                 Label::new(format!(
@@ -396,56 +502,64 @@ impl Workspace {
                 ))
                 .font_semibold(),
             )
-            .child(Label::new(
-                self.suite.scratch_parent.as_deref().map_or_else(
-                    || {
-                        if needs_folder {
-                            "Choose a scratch folder for million-game comparisons.".into()
-                        } else {
-                            "Scratch: system temporary folder".into()
-                        }
-                    },
-                    |path| format!("Scratch: {}", path.display()),
-                ),
-            ))
+            .when(needs_folder, |settings| {
+                settings.child(Label::new("Scratch folder required at this scale."))
+            })
+            .when_some(self.suite.scratch_parent.as_deref(), |settings, path| {
+                settings.child(Label::new(format!("Scratch: {}", name(path))))
+            })
             .child(
-                reveal.wrap(
-                    Button::new("suite-scratch")
-                        .label("Choose scratch folder…")
-                        .h(h)
-                        .track_focus(&self.suite_scratch_focus)
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, w, cx| {
-                            let path = rfd::FileDialog::new()
-                                .set_title("PlyBridge — Choose scratch folder")
-                                .set_parent(w)
-                                .pick_folder();
-                            this.suite_scratch_focus.focus(w, cx);
-                            if let Some(path) = path {
-                                this.suite.scratch_parent = Some(path);
-                                this.suite_changed(cx);
-                            }
-                        })),
-                ),
-            )
-            .child(
-                reveal.wrap(
-                    Button::new("suite-advanced")
-                        .label(if self.suite.show_advanced {
-                            "Hide resource options"
-                        } else {
-                            "Resource options"
-                        })
-                        .h(h)
-                        .aria_expanded(self.suite.show_advanced)
-                        .disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.suite.show_advanced = !this.suite.show_advanced;
-                            cx.notify();
-                        })),
-                ),
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        reveal.wrap(
+                            Button::new("suite-scratch")
+                                .label("Choose scratch folder…")
+                                .icon(IconName::FolderOpen)
+                                .h(h)
+                                .track_focus(&self.suite_scratch_focus)
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    let path = rfd::FileDialog::new()
+                                        .set_title("PlyBridge — Choose scratch folder")
+                                        .set_parent(w)
+                                        .pick_folder();
+                                    this.suite_scratch_focus.focus(w, cx);
+                                    if let Some(path) = path {
+                                        this.suite.scratch_parent = Some(path);
+                                        this.suite_changed(cx);
+                                    }
+                                })),
+                        ),
+                    )
+                    .child(
+                        reveal.wrap(
+                            Button::new("suite-advanced")
+                                .label(if self.suite.show_advanced {
+                                    "Hide resource options"
+                                } else {
+                                    "Resource options"
+                                })
+                                .h(h)
+                                .icon(IconName::Settings2)
+                                .aria_expanded(self.suite.show_advanced)
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.suite.show_advanced = !this.suite.show_advanced;
+                                    cx.notify();
+                                })),
+                        ),
+                    ),
             );
         if self.suite.show_advanced {
+            settings = settings.child(Label::new(
+                self.suite.scratch_parent.as_deref().map_or_else(
+                    || "Scratch: system temporary folder".into(),
+                    |path| format!("Scratch: {}", path.display()),
+                ),
+            ));
             let mut budgets = div().h_flex().flex_wrap().gap_2();
             for (gib, id, label) in [
                 (1, "budget1", "1 GiB"),
@@ -496,58 +610,108 @@ impl Workspace {
                 .child(Label::new("Repeated measured read and query runs")).child(runs)
                 .child(Label::new("Large inputs or unsupported queries can be refused safely. Smaller files use their actual game count."));
         }
+        let settings = settings.when(!pinned, |settings| {
+            settings.child(self.render_suite_action(cx, false))
+        });
+        // Keep a coherent, responsive main workspace with a compact settings
+        // inspector. Actual results replace setup; source and formats stay
+        // discoverable; the primary action has one identity.
+        let mut content = div()
+            .id("suite-workspace")
+            .v_flex()
+            .gap_3()
+            .when(self.suite.report.is_none(), |content| {
+                content.child(
+                    Label::new("Compare database formats")
+                        .id("suite-page-heading")
+                        .text_xl()
+                        .line_height(rems(1.6))
+                        .font_semibold(),
+                )
+            })
+            .child(source_card);
+        if let Some(report) = &self.suite.report {
+            content = content.child(self.render_format_report(report, window, cx));
+        } else {
+            let pair = if window.viewport_size().width >= px(960. * scale) {
+                div()
+                    .h_flex()
+                    .items_start()
+                    .gap_3()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_basis(relative(0.52))
+                            .child(format_card),
+                    )
+                    .child(div().min_w_0().flex_1().child(settings))
+            } else {
+                div().v_flex().gap_3().child(format_card).child(settings)
+            };
+            content = content.child(pair);
+        }
+        content
+    }
+
+    pub(super) fn render_suite_action(
+        &self,
+        cx: &mut Context<Self>,
+        pinned: bool,
+    ) -> Stateful<Div> {
+        let scale = self.scale as f32 / 100.;
+        let busy = self.busy();
         let action = if busy {
             Button::new("suite-operation")
-                .label("Cancel format benchmark")
-                .h(px(56. * scale))
+                .label(if self.operation_progress.cancelling() {
+                    "Cancelling…"
+                } else {
+                    "Cancel format benchmark"
+                })
+                .disabled(self.operation_progress.cancelling())
+                .icon(IconName::Square)
+                .h(px(if pinned { 48. * scale } else { 56. * scale }))
                 .track_focus(&self.suite_operation_focus)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(cancel) = &this.cancel {
-                        cancel.cancel();
-                        this.suite_status = "Cancellation requested…".into();
-                        cx.notify();
-                    }
+                    this.request_cancel(cx);
                 }))
         } else {
             Button::new("suite-operation")
                 .label("Start format benchmark")
-                .h(px(56. * scale))
+                .icon(IconName::Play)
+                .h(px(if pinned { 48. * scale } else { 56. * scale }))
                 .primary()
                 .track_focus(&self.suite_operation_focus)
                 .disabled(!self.suite.ready())
                 .on_click(cx.listener(|this, _, w, cx| this.start_format_suite(w, cx)))
         };
-        let action_card = card(cx).id("suite-action-card").bg(cx.theme().muted)
-            .child(reveal.wrap(action.w_full()))
-            .child(LiveRegion::new("format-suite-status", self.suite_status.clone()).font_semibold())
-            .child(Label::new("Storage, verified preparation, full read and six query workflows. Temporary outputs are removed."));
-        let pair = if window.viewport_size().width >= px(1040. * scale) {
-            div()
-                .h_flex()
-                .items_start()
-                .gap_3()
-                .child(div().min_w_0().flex_1().child(source_card))
-                .child(div().min_w_0().flex_1().child(format_card))
-        } else {
-            div().v_flex().gap_3().child(source_card).child(format_card)
-        };
-        let mut content = div()
+        let action = action.w_full();
+        let mut action_card = div()
+            .id("suite-action-card")
             .v_flex()
-            .gap_3()
+            .gap_2()
+            .w_full()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .when(pinned, |card| card.px_4().py_2().bg(cx.theme().background))
+            .when(!pinned, |card| card.pt_3())
+            .child(if pinned {
+                // Already visible outside the scroll region. Do not let
+                // focusing this control scroll the separate settings pane.
+                action.into_any_element()
+            } else {
+                self.focus_reveal.wrap(action).into_any_element()
+            })
             .child(
-                Label::new("Compare database formats")
-                    .id("suite-page-heading")
-                    .text_2xl()
-                    .line_height(rems(1.8))
-                    .font_semibold(),
-            )
-            .child(pair)
-            .child(settings)
-            .child(action_card);
-        if let Some(report) = &self.suite.report {
-            content = content.child(self.render_format_report(report, window, cx));
+                LiveRegion::new("format-suite-status", self.suite_status.clone()).font_semibold(),
+            );
+        if busy {
+            action_card = action_card.child(
+                self.operation_bar("suite-progress", "Format benchmark phase progress")
+                    .w_full(),
+            );
         }
-        content
+        action_card
     }
 
     fn render_format_report(
@@ -565,37 +729,60 @@ impl Workspace {
                 "Format comparison results",
             ))
             .child(
-                Label::new(format!(
-                    "Same corpus: {selected} games · requested up to {requested}"
-                ))
+                LiveRegion::new(
+                    "format-suite-status",
+                    format!("Same corpus: {selected} games · requested up to {requested}"),
+                )
                 .font_semibold(),
             )
-            .child(Label::new(if report.source_exhausted {
-                "Selected all available games."
-            } else {
-                "Selected the requested prefix."
-            }))
-            .child(Label::new(if report.source_unchanged {
-                "Source unchanged."
-            } else {
-                "Source changed — results are not ranked."
-            }))
-            .child(Label::new(format!(
-                "Shared PGN preparation: {} · scratch limit {} · reserve {}",
-                seconds(Some(report.canonicalization_seconds)),
-                bytes(Some(report.scratch_budget_bytes)),
-                bytes(Some(report.scratch_reserve_bytes))
-            )));
-        result = result.child(
-            Label::new(if report.scratch_cleaned {
-                "Temporary benchmark files removed."
-            } else {
-                "Scratch cleanup incomplete — results are not ranked."
-            })
-            .font_semibold(),
-        );
+            .child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        Tag::secondary().outline().text_base().child(
+                            Label::new(if report.source_exhausted {
+                                "Selected all available games."
+                            } else {
+                                "Selected the requested prefix."
+                            })
+                            .id("suite-corpus-scope"),
+                        ),
+                    )
+                    .child(semantic_badge(
+                        if report.source_unchanged {
+                            BadgeTone::Success
+                        } else {
+                            BadgeTone::Danger
+                        },
+                        self.dark,
+                        true,
+                        Label::new(if report.source_unchanged {
+                            "Source unchanged."
+                        } else {
+                            "Source changed — results are not ranked."
+                        })
+                        .id("suite-corpus-integrity"),
+                    ))
+                    .child(semantic_badge(
+                        if report.scratch_cleaned {
+                            BadgeTone::Success
+                        } else {
+                            BadgeTone::Danger
+                        },
+                        self.dark,
+                        true,
+                        Label::new(if report.scratch_cleaned {
+                            "Temporary benchmark files removed."
+                        } else {
+                            "Scratch cleanup incomplete — results are not ranked."
+                        })
+                        .id("suite-scratch-integrity"),
+                    )),
+            );
         if let Some(warning) = &report.scratch_cleanup_warning {
-            result = result.child(Label::new(warning.clone()));
+            result = result.child(Label::new(warning.clone()).id("suite-scratch-warning"));
         }
         // Only exact, admitted full-read observations may be compared, and
         // only when the source and complete scratch cleanup were verified.
@@ -616,15 +803,12 @@ impl Workspace {
         let best_read = (read_times.len() >= 2)
             .then(|| read_times.iter().copied().min_by(f64::total_cmp))
             .flatten();
-        let wide_summary = window.viewport_size().width >= px(980. * self.scale as f32 / 100.);
-        let mut summary = div()
-            .id("suite-comparison-summary")
-            .v_flex()
-            .gap_2()
-            .child(heading(
-                "suite-summary-heading",
-                "Format comparison summary",
-            ));
+        let scale = self.scale as f32 / 100.;
+        let wide_summary = window.viewport_size().width >= px(1100. * scale);
+        let mut summary = div().id("suite-comparison-summary").v_flex().gap_2();
+        let mut body = TableBody::new();
+        let mut rejected = div().id("suite-summary-rejections").v_flex().gap_1();
+        let mut has_rejected = false;
         for (index, lane) in report.lanes.iter().enumerate() {
             let format = Label::new(format!(
                 "{} — {}",
@@ -632,86 +816,184 @@ impl Workspace {
                 status_name(lane.status)
             ))
             .font_semibold()
+            .min_w_0()
+            .whitespace_normal()
             .id(("suite-summary-format", index));
-            let storage = Label::new(format!("Storage: {}", bytes(lane.storage_bytes)))
-                .id(("suite-summary-storage", index));
-            let mut read = format!(
-                "Full read — {}: {}",
-                status_name(lane.read_status),
-                seconds(lane.read_median_seconds)
-            );
+            let format = semantic_badge(benchmark_tone(lane.status), self.dark, true, format)
+                .self_start()
+                .max_w(relative(1.))
+                .min_w_0();
+            let storage = Label::new(if wide_summary {
+                bytes(lane.storage_bytes)
+            } else {
+                format!("Storage: {}", bytes(lane.storage_bytes))
+            })
+            .id(("suite-summary-storage", index));
+            let build = Label::new(if lane.format == core::Format::Pgn {
+                if wide_summary {
+                    "Baseline".into()
+                } else {
+                    "Build: shared PGN".into()
+                }
+            } else if wide_summary {
+                seconds(lane.build_seconds)
+            } else {
+                format!("Build: {}", seconds(lane.build_seconds))
+            })
+            .id(("suite-summary-build", index));
+            let mut read = if lane.status == core::BenchmarkStatus::Valid
+                && lane.read_status == core::BenchmarkStatus::Valid
+            {
+                if wide_summary {
+                    seconds(lane.read_median_seconds)
+                } else {
+                    format!("Full read: {}", seconds(lane.read_median_seconds))
+                }
+            } else {
+                format!(
+                    "{}{}: {}",
+                    if wide_summary { "" } else { "Full read — " },
+                    status_name(lane.read_status),
+                    seconds(lane.read_median_seconds)
+                )
+            };
             if report.source_unchanged
                 && lane.read_status == core::BenchmarkStatus::Valid
                 && let Some(rate) = lane.read_records_per_second
                 && rate.is_finite()
                 && rate >= 0.
             {
-                read.push_str(&format!(" · {} games/s", grouped(rate.round() as u64)));
+                // The actual 1160px table showed adjoining labels bleeding
+                // into each other. Use separate lines in table cells, never
+                // constrain the user's readable font to force a single line.
+                read.push_str(&format!(
+                    "{}{} games/s",
+                    if wide_summary { "\n" } else { " · " },
+                    grouped(rate.round() as u64)
+                ));
             }
-            let read = Label::new(read).id(("suite-summary-read", index));
+            let read = Label::new(read)
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .id(("suite-summary-read", index));
             let relative = if comparable(lane)
                 && let (Some(best), Some(time)) = (best_read, lane.read_median_seconds)
                 && time.is_finite()
                 && time > 0.
             {
-                if (time - best).abs() <= f64::EPSILON {
-                    "Fastest measured read".into()
-                } else {
-                    format!("{:.2}× fastest measured read time", time / best)
-                }
+                presentation::relative_read_time(time, best, wide_summary)
             } else {
                 "Not ranked".into()
             };
             let ranking = Label::new(relative)
                 .font_semibold()
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
                 .id(("suite-summary-relative", index));
-            // Keep all alternatives next to each other, rather than making
-            // the user scroll through six query details to see the next lane.
-            let row = if wide_summary {
-                div()
-                    .h_flex()
-                    .items_center()
-                    .gap_3()
-                    .child(div().min_w_0().flex_1().child(format))
-                    .child(div().min_w_0().flex_1().child(storage))
-                    .child(div().min_w_0().flex_1().child(read))
-                    .child(div().min_w_0().flex_1().child(ranking))
+            // Keep actual format outcomes together, with an ordinary accessible
+            // data table on wide screens and larger labeled rows at narrow/200%.
+            let mut identity = div().v_flex().gap_1().w_full().min_w_0().child(format);
+            if lane.format == core::Format::PlyByte {
+                identity = identity.child(
+                    Label::new("Compact storage profile").id(("suite-summary-profile", index)),
+                );
+            }
+            let reason = if lane.status != core::BenchmarkStatus::Valid
+                || lane.read_status != core::BenchmarkStatus::Valid
+            {
+                lane.reason.as_ref().or(lane.read_reason.as_ref())
             } else {
-                div()
+                None
+            };
+            if wide_summary {
+                body = body.child(
+                    TableRow::new()
+                        .id(("suite-summary-row", index))
+                        .child(TableCell::new().col_span(2).child(identity))
+                        .child(TableCell::new().child(storage))
+                        .child(TableCell::new().child(build))
+                        .child(TableCell::new().col_span(2).child(read))
+                        .child(TableCell::new().col_span(2).child(ranking)),
+                );
+                if let Some(reason) = reason {
+                    has_rejected = true;
+                    rejected = rejected.child(
+                        Label::new(format!("{}: {reason}", format_name(lane.format)))
+                            .id(("suite-summary-reason", index)),
+                    );
+                }
+            } else {
+                let mut row = div()
+                    .id(("suite-summary-row", index))
                     .v_flex()
                     .gap_1()
-                    .child(format)
+                    .p_3()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(identity)
                     .child(
                         div()
                             .h_flex()
                             .flex_wrap()
                             .gap_3()
                             .child(storage)
-                            .child(ranking),
+                            .child(build),
                     )
                     .child(read)
-            };
-            let mut row = div().v_flex().gap_1().child(row);
-            if (lane.status != core::BenchmarkStatus::Valid
-                || lane.read_status != core::BenchmarkStatus::Valid)
-                && let Some(reason) = lane.reason.as_ref().or(lane.read_reason.as_ref())
-            {
-                row = row.child(Label::new(reason.clone()).id(("suite-summary-reason", index)));
+                    .child(ranking);
+                if let Some(reason) = reason {
+                    row = row.child(Label::new(reason.clone()).id(("suite-summary-reason", index)));
+                }
+                summary = summary.child(row);
             }
+        }
+        if wide_summary {
+            let heads = TableRow::new().children(
+                [
+                    ("Format / status", 2usize),
+                    ("Storage", 1),
+                    ("Build", 1),
+                    ("Full read", 2),
+                    ("Time vs fastest", 2),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (text, span))| {
+                    TableHead::new().col_span(span).child(
+                        Label::new(text)
+                            .font_semibold()
+                            .text_color(cx.theme().foreground)
+                            .id(("suite-summary-header", i)),
+                    )
+                }),
+            );
             summary = summary.child(
                 div()
-                    .id(("suite-summary-row", index))
-                    .w_full()
-                    .p_3()
+                    .id("suite-summary-table-container")
+                    .border_1()
+                    .border_color(cx.theme().border)
                     .rounded_md()
-                    .bg(cx.theme().muted)
-                    .child(row),
+                    .overflow_hidden()
+                    .child(
+                        Table::new()
+                            .accessibility_label("Format comparison summary table")
+                            .text_base()
+                            .child(TableHeader::new().child(heads))
+                            .child(body),
+                    ),
             );
+            if has_rejected {
+                summary = summary.child(rejected);
+            }
         }
         result = result
             .child(summary)
-            .child(Label::new("Full read uses a fresh native handle with warm filesystem cache possible; measured medians, not statistical winners."))
-            .child(Label::new("Queries — independently timed; not ranked"))
+            .child(
+                Label::new("Fresh handles · cache may be warm · measured medians")
+                    .id("suite-read-scope"),
+            )
             .child(
                 div()
                     .h_flex()
@@ -720,6 +1002,7 @@ impl Workspace {
                     .child(
                         self.focus_reveal.wrap(
                             Button::new("suite-evidence")
+                                .icon(IconName::Info)
                                 .label(if self.suite.show_evidence {
                                     "Hide comparison evidence"
                                 } else {
@@ -737,6 +1020,8 @@ impl Workspace {
                         self.focus_reveal.wrap(
                             Button::new("suite-receipt")
                                 .label("Save comparison receipt…")
+                                .icon(IconName::FileText)
+                                .primary()
                                 .h(px(44. * self.scale as f32 / 100.))
                                 .track_focus(&self.suite_receipt_focus)
                                 .on_click(cx.listener(|this, _, w, cx| {
@@ -760,12 +1045,146 @@ impl Workspace {
                                     }
                                 })),
                         ),
+                    )
+                    .child(
+                        self.focus_reveal.wrap(
+                            Button::new("suite-change-settings")
+                                .label("Change settings")
+                                .icon(IconName::Settings2)
+                                .h(px(44. * scale))
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    this.suite_changed(cx);
+                                    this.focus_reveal.scroll.set_offset(point(px(0.), px(0.)));
+                                    this.suite_source_focus.focus(w, cx);
+                                })),
+                        ),
+                    )
+                    .child(
+                        self.focus_reveal.wrap(
+                            Button::new("suite-operation")
+                                .label("Run again")
+                                .icon(IconName::RefreshCw)
+                                .h(px(44. * scale))
+                                .track_focus(&self.suite_operation_focus)
+                                .disabled(!self.suite.ready())
+                                .on_click(
+                                    cx.listener(|this, _, w, cx| this.start_format_suite(w, cx)),
+                                ),
+                        ),
                     ),
             );
         if let Some(message) = &self.suite.receipt_status {
             result = result
                 .child(LiveRegion::new("suite-receipt-status", message.clone()).font_semibold());
         }
+        let mut query_overview = div()
+            .id("suite-query-overview")
+            .v_flex()
+            .gap_2()
+            .child(heading("suite-query-overview-heading", "Query results"))
+            .child(
+                Label::new("Queries — independently timed; not ranked. Times without a status are verified count/statistics medians. Scoped = limited verified work.")
+                    .id("suite-query-scope"),
+            );
+        if let Some(first) = report.lanes.first() {
+            if wide_summary {
+                let mut heads = TableRow::new().child(
+                    TableHead::new().col_span(2).child(
+                        Label::new("Query")
+                            .id("suite-query-overview-header")
+                            .font_semibold(),
+                    ),
+                );
+                for (index, lane) in report.lanes.iter().enumerate() {
+                    heads = heads.child(
+                        TableHead::new().child(
+                            Label::new(format_name(lane.format))
+                                .id(("suite-query-overview-lane", index))
+                                .font_semibold(),
+                        ),
+                    );
+                }
+                let mut rows = TableBody::new();
+                for (qindex, query) in first.query_cases.iter().enumerate() {
+                    let mut row = TableRow::new()
+                        .id(("suite-query-overview-row", qindex))
+                        .child(
+                            TableCell::new().col_span(2).child(
+                                Label::new(short_query_name(&query.operation))
+                                    .id(("suite-query-overview-name", qindex))
+                                    .font_semibold(),
+                            ),
+                        );
+                    for (index, lane) in report.lanes.iter().enumerate() {
+                        let observation = lane
+                            .query_cases
+                            .iter()
+                            .find(|case| case.operation == query.operation);
+                        row = row.child(
+                            TableCell::new().child(
+                                Label::new(query_metric(observation))
+                                    .w_full()
+                                    .py_1()
+                                    .min_w_0()
+                                    .whitespace_normal()
+                                    .id(("suite-query-overview-cell", qindex * 100 + index)),
+                            ),
+                        );
+                    }
+                    rows = rows.child(row);
+                }
+                query_overview = query_overview.child(
+                    div()
+                        .id("suite-query-table-container")
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .rounded_md()
+                        .overflow_hidden()
+                        .child(
+                            Table::new()
+                                .accessibility_label("Independently timed query results")
+                                .text_base()
+                                .child(
+                                    TableHeader::new()
+                                        .text_color(cx.theme().foreground)
+                                        .child(heads),
+                                )
+                                .child(rows),
+                        ),
+                );
+            } else {
+                for (qindex, query) in first.query_cases.iter().enumerate() {
+                    let mut row = div()
+                        .id(("suite-query-overview-row", qindex))
+                        .v_flex()
+                        .gap_1()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .py_2()
+                        .child(
+                            Label::new(short_query_name(&query.operation))
+                                .font_semibold()
+                                .id(("suite-query-overview-name", qindex)),
+                        );
+                    for (index, lane) in report.lanes.iter().enumerate() {
+                        let observation = lane
+                            .query_cases
+                            .iter()
+                            .find(|case| case.operation == query.operation);
+                        row = row.child(
+                            Label::new(format!(
+                                "{} · {}",
+                                format_name(lane.format),
+                                query_metric(observation)
+                            ))
+                            .id(("suite-query-overview-cell", qindex * 100 + index)),
+                        );
+                    }
+                    query_overview = query_overview.child(row);
+                }
+            }
+        }
+        result = result.child(query_overview);
         if !self.suite.show_evidence {
             return result;
         }
@@ -914,6 +1333,15 @@ impl Workspace {
         }
         result
             .child(lanes)
+            .child(
+                Label::new(format!(
+                    "Shared PGN preparation: {} · scratch limit {} · reserve {}",
+                    seconds(Some(report.canonicalization_seconds)),
+                    bytes(Some(report.scratch_budget_bytes)),
+                    bytes(Some(report.scratch_reserve_bytes))
+                ))
+                .id("suite-technical-preparation"),
+            )
             .child(Label::new(report.methodology.clone()))
             .child(Label::new(format!(
                 "Source: {} · SHA-256 {}",
@@ -933,7 +1361,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{FormatSuiteUi, bytes, grouped, seconds};
+    use super::{FormatSuiteUi, bytes, grouped, query_metric, seconds, short_query_name};
     use plybridge_conversion as core;
     #[test]
     fn exact_units_and_missing_values_are_distinct() {
@@ -942,6 +1370,38 @@ mod tests {
         assert_eq!(bytes(None), "Not measured");
         assert_eq!(seconds(None), "Not measured");
         assert_eq!(seconds(Some(0.001)), "1.000 ms");
+    }
+    #[test]
+    fn compact_query_metrics_never_display_unadmitted_timing() {
+        let mut case = core::FormatSuiteQueryCase {
+            operation: "Opening explorer (first mainline occurrence)".into(),
+            status: core::BenchmarkStatus::Valid,
+            reason: None,
+            membership_sha256: Some("verified".into()),
+            explorer_sha256: Some("verified".into()),
+            median_count_or_statistics_seconds: Some(0.001),
+            median_first_page_seconds: None,
+        };
+        assert_eq!(short_query_name(&case.operation), "Opening explorer");
+        assert_eq!(query_metric(Some(&case)), "1.000 ms");
+        case.status = core::BenchmarkStatus::Scoped;
+        assert_eq!(query_metric(Some(&case)), "Scoped · 1.000 ms");
+        for status in [
+            core::BenchmarkStatus::Invalid,
+            core::BenchmarkStatus::Unavailable,
+        ] {
+            case.status = status;
+            assert!(!query_metric(Some(&case)).contains(" ms"));
+        }
+        case.status = core::BenchmarkStatus::Valid;
+        case.median_count_or_statistics_seconds = Some(f64::NAN);
+        assert_eq!(query_metric(Some(&case)), "Verified · Not measured");
+        case.membership_sha256 = None;
+        case.median_count_or_statistics_seconds = Some(0.001);
+        assert_eq!(query_metric(Some(&case)), "Not verified");
+        case.status = core::BenchmarkStatus::Scoped;
+        assert_eq!(query_metric(Some(&case)), "Not verified");
+        assert_eq!(query_metric(None), "Unavailable");
     }
     #[test]
     fn large_benchmark_requires_explicit_scratch_and_alternative() {

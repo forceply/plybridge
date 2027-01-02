@@ -23,3 +23,16 @@ The desktop SHALL expose current status, validation, benchmark lane admission, p
 #### Scenario: Real interaction qualification
 - **WHEN** the workspace is qualified
 - **THEN** real desktop interaction tests demonstrate source selection, actual conversion and receipt verification, cancellation, technical disclosure, keyboard reachability at 200% and narrow widths, with screenshots for visual assessment
+
+
+#### Scenario: Long preview metadata and cancelled output
+- **WHEN** the user selects a preview row using the native table keyboard or pointer navigation
+- **THEN** complete player names and event text are available inline without shifting keyboard focus or opening a dialog, in a height-bounded scrollable detail area that keeps the selected table reachable at narrow widths and 200% text
+- **AND** a cancelled partial conversion does not imply verified zero losses; observed nonzero losses, cleanup warnings and residue remain visible
+- **AND** resting dark-theme input controls retain discernible borders without changing the native focus presentation
+
+
+#### Scenario: Semantic result badge contrast
+- **WHEN** a verified, limited-scope, warning or invalid result badge is presented in light or dark mode
+- **THEN** its state remains textual and accessible, with foreground/background contrast at least 4.5:1 and a visible border; the application explicitly supplies the label foreground rather than relying on toolkit inheritance
+- **AND** actual rendered filled-success pixels are qualified at 100% and 200% in both themes, alongside palette tests for all admitted semantic states and outline surfaces

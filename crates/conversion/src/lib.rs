@@ -258,6 +258,9 @@ pub enum Phase {
 pub struct Progress {
     pub phase: Phase,
     pub records: u64,
+    /// Exact expected record count for this phase, when known from this operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_records: Option<u64>,
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Losses {
@@ -973,6 +976,7 @@ fn execute_inner(
             )?;
             progress(Progress {
                 phase: Phase::Finalizing,
+                total_records: None,
                 records: receipt.written_records,
             });
             cancel.check()?;
@@ -982,12 +986,14 @@ fn execute_inner(
         if p.destination_driver.format == Format::Scid4 {
             progress(Progress {
                 phase: Phase::Writing,
+                total_records: None,
                 records: 0,
             });
             let a = si4_output::stage_family(&p, &staged, receipt, cancel, progress)?;
             si4_output::verify_stage(&p, &staged, a, receipt, cancel, progress)?;
             progress(Progress {
                 phase: Phase::Finalizing,
+                total_records: None,
                 records: receipt.written_records,
             });
             cancel.check()?;
@@ -998,6 +1004,7 @@ fn execute_inner(
         let dst = p.destination_driver.format;
         progress(Progress {
             phase: Phase::Writing,
+            total_records: None,
             records: 0,
         });
         match dst {
@@ -1038,6 +1045,7 @@ fn execute_inner(
                         }
                         progress(Progress {
                             phase: Phase::Writing,
+                            total_records: None,
                             records: *written,
                         });
                         Ok(())
@@ -1083,6 +1091,7 @@ fn execute_inner(
                         receipt.written_records = a.count;
                         progress(Progress {
                             phase: Phase::Writing,
+                            total_records: None,
                             records: a.count,
                         });
                         Ok(())
@@ -1098,12 +1107,14 @@ fn execute_inner(
         let mut b = Logical::new();
         progress(Progress {
             phase: Phase::Verifying,
+            total_records: Some(a.count),
             records: 0,
         });
         visit(&staged, dst, cancel, |r| {
             b.add(&r)?;
             progress(Progress {
                 phase: Phase::Verifying,
+                total_records: Some(a.count),
                 records: b.count,
             });
             Ok(())
@@ -1124,6 +1135,7 @@ fn execute_inner(
         }
         progress(Progress {
             phase: Phase::Finalizing,
+            total_records: None,
             records: receipt.written_records,
         });
         cancel.check()?;
@@ -1145,6 +1157,24 @@ fn execute_inner(
     result
 }
 pub fn export_receipt(path: &Path, receipt: &Receipt) -> Result<()> {
+    export_json_receipt(path, receipt)
+}
+
+/// Save the exact versioned read/export/write comparison report, including
+/// invalid/unavailable lane evidence, to a fresh file.
+pub fn export_benchmark_receipt(path: &Path, report: &BenchmarkReport) -> Result<()> {
+    export_json_receipt(path, report)
+}
+
+/// Save the exact versioned query report, including configuration, independent
+/// membership evidence and unranked failures, to a fresh file.
+pub fn export_query_benchmark_receipt(path: &Path, report: &QueryBenchmarkReport) -> Result<()> {
+    export_json_receipt(path, report)
+}
+
+/// Single no-clobber receipt publication path. Serialization, sync and
+/// temporary-file failures cannot leave a partially written final receipt.
+fn export_json_receipt(path: &Path, receipt: &impl Serialize) -> Result<()> {
     absent(path)?;
     let parent = path
         .parent()

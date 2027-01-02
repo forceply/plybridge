@@ -303,6 +303,7 @@ pub fn benchmark_si4_write(
                     let stage = work.join("staged");
                     progress(Progress {
                         phase: Phase::Writing,
+                        total_records: None,
                         records: 0,
                     });
                     run_official(&exe, &script, &input, &stage, records, &scoped)?;
@@ -323,6 +324,7 @@ pub fn benchmark_si4_write(
                     si4_output::verify_stage(&p, &stage, a, &mut r, &scoped, &mut progress)?;
                     progress(Progress {
                         phase: Phase::Finalizing,
+                        total_records: None,
                         records,
                     });
                     scoped.check()?;

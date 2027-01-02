@@ -124,6 +124,7 @@ pub(crate) fn destination_digest(
         if logical.count.is_multiple_of(256) {
             progress(Progress {
                 phase: Phase::Verifying,
+                total_records: None,
                 records: logical.count,
             });
         }
@@ -197,6 +198,7 @@ impl<P: FnMut(Progress)> Iterator for SourceIterator<'_, P> {
                         if self.consumed.is_multiple_of(256) {
                             (self.progress)(Progress {
                                 phase: Phase::Writing,
+                                total_records: None,
                                 records: self.consumed,
                             });
                         }
@@ -278,9 +280,13 @@ pub(crate) fn verify_stage(
     stage_header(stage)?;
     progress(Progress {
         phase: Phase::Verifying,
+        total_records: Some(a.count),
         records: 0,
     });
-    let b = destination_digest(stage, cancel, progress)?;
+    let b = destination_digest(stage, cancel, |mut p| {
+        p.total_records = Some(a.count);
+        progress(p);
+    })?;
     let mut v = comparison(
         a,
         b,

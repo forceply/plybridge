@@ -56,6 +56,26 @@ fn actual_query_suite_pgn_and_native_formats() {
     check_report(&report);
     assert_eq!(report.cases[5].pgn_native_star_result_count, 1);
     assert_eq!(report.cases[5].status, BenchmarkStatus::Scoped);
+    // Export the same typed query report, including scoped and unranked evidence.
+    let receipt = td.path().join("query-benchmark.json");
+    export_query_benchmark_receipt(&receipt, &report).unwrap();
+    let bytes = fs::read(&receipt).unwrap();
+    let mut expected = serde_json::to_vec_pretty(&report).unwrap();
+    expected.push(b'\n');
+    assert_eq!(bytes, expected);
+    // Exact bytes above are the report contract, including every timing.
+    // Parsing decimal f64 values can round by one ULP in serde_json's
+    // default parser; do not compare that conversion with to_value().
+    // Independently reopen the typed report and repeat the semantic oracle.
+    let reopened: QueryBenchmarkReport = serde_json::from_slice(&bytes).unwrap();
+    check_report(&reopened);
+    assert_eq!(reopened.cases[5].pgn_native_star_result_count, 1);
+    assert_eq!(reopened.cases[5].status, BenchmarkStatus::Scoped);
+    assert!(export_query_benchmark_receipt(&receipt, &report).is_err());
+    assert_eq!(fs::read(&receipt).unwrap(), bytes);
+    assert!(export_query_benchmark_receipt(&pgn, &report).is_err());
+    assert_eq!(fs::read_to_string(&pgn).unwrap(), SOURCE);
+    fs::remove_file(&receipt).unwrap();
     // Independently authored exact membership expectations for the indexed
     // PGN's source-local ordinal, not only equal count. Variation-only e4
     // does not qualify the mainline query.
