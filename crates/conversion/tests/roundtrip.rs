@@ -506,10 +506,15 @@ fn benchmark_receipt_retains_exact_report_and_never_replaces() {
     let mut expected = serde_json::to_vec_pretty(&report).unwrap();
     expected.push(b'\n');
     assert_eq!(bytes, expected);
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
-        serde_json::to_value(&report).unwrap()
-    );
+    let reopened: BenchmarkReport = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reopened.schema_version, report.schema_version);
+    assert_eq!(reopened.reference_digest, report.reference_digest);
+    assert_eq!(reopened.reference_records, report.reference_records);
+    assert_eq!(reopened.lanes.len(), report.lanes.len());
+    for (actual, original) in reopened.lanes.iter().zip(&report.lanes) {
+        assert_eq!(actual.status, original.status);
+        assert_eq!(actual.reason, original.reason);
+    }
     assert!(export_benchmark_receipt(&source, &report).is_err());
     assert_eq!(fs::read(&source).unwrap(), before);
     assert!(export_benchmark_receipt(&destination, &report).is_err());

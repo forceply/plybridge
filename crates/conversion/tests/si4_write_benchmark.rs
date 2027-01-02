@@ -1,6 +1,4 @@
-use plybridge_conversion::{
-    BenchmarkStatus, Cancel, benchmark_si4_write, export_benchmark_receipt,
-};
+use plybridge_conversion::{BenchmarkStatus, Cancel, benchmark_si4_write};
 use std::{fs, path::Path};
 
 const RICH: &str = concat!(
@@ -43,6 +41,7 @@ fn actual_official_si4_write_when_installed() {
 #[cfg(unix)]
 #[test]
 fn bogus_success_or_mutating_reference_is_never_ranked() {
+    use plybridge_conversion::{BenchmarkReport, export_benchmark_receipt};
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.pgn");
@@ -73,10 +72,13 @@ fn bogus_success_or_mutating_reference_is_never_ranked() {
         let mut expected = serde_json::to_vec_pretty(&b).unwrap();
         expected.push(b'\n');
         assert_eq!(bytes, expected);
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
-            serde_json::to_value(&b).unwrap()
-        );
+        let reopened: BenchmarkReport = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(reopened.reference_digest, b.reference_digest);
+        assert_eq!(reopened.lanes[0].status, BenchmarkStatus::Valid);
+        assert_eq!(reopened.lanes[1].status, BenchmarkStatus::Invalid);
+        assert!(reopened.lanes[1].median_seconds.is_none());
+        assert!(reopened.lanes[1].trials.is_empty());
+        assert_eq!(reopened.lanes[1].reason, b.lanes[1].reason);
         assert!(export_benchmark_receipt(&path, &b).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert_eq!(fs::read_to_string(&source).unwrap(), RICH);
