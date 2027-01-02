@@ -51,7 +51,7 @@ jobs:
           mkdir -p results/extended
           cp results/linux-test/{commit.txt,lock-git-blob.txt,desktop-git-blob.txt,core-git-blob.txt,cli-git-blob.txt,brett-tree.txt} results/extended/
           git rev-parse HEAD > results/extended/harness-commit.txt
-          xvfb-run -a -s '-screen 0 1440x1000x24' dbus-run-session -- /usr/bin/python3 scripts/m1/desktop-extended.py results/linux-test/plybridge-desktop results/linux-test/plybridge results/extended
+          xvfb-run -a -s '-screen 0 1920x1080x24' dbus-run-session -- /usr/bin/python3 scripts/m1/desktop-extended.py results/linux-test/plybridge-desktop results/linux-test/plybridge results/extended
       - name: Upload actual extended evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

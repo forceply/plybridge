@@ -14,3 +14,5 @@
 - [ ] Validate query-result page current receipt action, prior output reports, return/reopen and focus across 100/200% and mode switches; retain conversion route and source warnings. Qualify compact comparison elapsed-duration ratios against exact receipt, explicit scoped/invalid states and nonoverlapping timing readout.
 
   - Capture populated compact preview at 1160×820/100% and 760×820/200%, verify full selected result inside table bounds, and wide six-column at 1720×920/100%. Capture query result before and after receipt save, 760×820/200% and return/reopen; verify prior output notices and no-clobber unchanged. Capture exact 1380×920 five-format results/query overview and compare rank values to receipt. Review actual screenshots critically before user acceptance.
+
+  - Actual abe1722 preview geometry passed at 100%, 200% and 1720×920; the extended run stopped at a stale Event predicate in compact mode. Select and verify actual fixture row metadata in all four paths, require a full-size wide screenshot, and rerun exact remaining interactions. The Windows x64 PR Brett failure is separate and not waived.

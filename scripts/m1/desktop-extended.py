@@ -229,6 +229,35 @@ def assert_preview_focus(ordinal=None, scale=100):
     checks.setdefault("preview_selection_focus_geometry", []).append(evidence)
 
 
+def assert_selected_event(source_name, event, score, plies, white, black):
+    # Compact presentation puts the Event and plies in the selected-record
+    # detail. Verify actual native row selection rather than expecting the old
+    # hidden Event column, and exercise clearing it before the next action.
+    wait(lambda: has(source_name) and has("Source game preview"),
+         f"Actual source preview missing: {source_name}")
+    navigate("Source game preview")
+    key("Escape")
+    wait(lambda: "Source game preview" in focused(),
+         "Preview selection did not clear before checking actual event")
+    key("Down")
+    wait(lambda: any(n["role"] == "label" and n["name"] == event for n in nodes())
+         and has(f"{white} — {black}") and has(f"{score} · {plies} plies"),
+         f"Selected record metadata missing for {source_name}")
+    selected = [n for n in nodes() if n["role"] == "table row" and n["selected"]]
+    assert len(selected) == 1 and selected[0]["focused"]
+    assert selected[0]["name"].startswith("1, ")
+    assert f"White: {white}" in selected[0]["name"] and f"Black: {black}" in selected[0]["name"]
+    assert score in selected[0]["name"]
+    checks.setdefault("selected_fixture_metadata", []).append({
+        "source": source_name, "event": event, "score": score, "plies": plies,
+        "focused_row": selected[0]["name"],
+    })
+    key("Escape")
+    wait(lambda: not any(n["role"] == "label" and n["name"] == event for n in nodes())
+         and "Source game preview" in focused(),
+         "Clearing selected record left stale event detail")
+
+
 def assert_unique_format_labels(names):
     # Actual accessible labels, not just substring presence. A GPUI call-site
     # collision can panic in debug or silently omit a heading in release.
@@ -537,7 +566,7 @@ def dialog(title, path=None, folder=False):
     time.sleep(.3)
 
 
-def screenshot(name):
+def screenshot(name, expected_size=None):
     # AT-SPI can expose the new tree before the compositor paints. Retain only
     # a real, nonblank rendered frame and fail explicitly if none arrives.
     path = out / name
@@ -547,6 +576,9 @@ def screenshot(name):
             "identify", "-format", "%[fx:standard_deviation]", str(path)
         ], text=True))
         if variance > 0.005:
+            if expected_size is not None:
+                with Image.open(path) as frame:
+                    assert frame.size == expected_size, f"Clipped actual screenshot {name}: {frame.size}, expected {expected_size}"
             return
         time.sleep(.25)
     raise AssertionError(f"No nonblank rendered screenshot: {name}")
@@ -880,7 +912,7 @@ try:
         wait(lambda: has("Synthetic White 01 — Synthetic Black 01"), "Wide selected preview not restored")
         assert_preview_focus(1)
         assert any(n["role"] == "column header" and n["name"] == "Event" for n in nodes()), "Wide preview lost event column"
-        screenshot("desktop-preview-selected-wide.png")
+        screenshot("desktop-preview-selected-wide.png", (1720, 920))
         key("Escape")
         xdo("windowsize", main_window, 1160, 820)
         wait(lambda: window_size() == (1160, 820), "Preview default window not restored")
@@ -894,7 +926,8 @@ try:
         si4_source.write_text('[Event "SCID family fixture"]\n[Site "Lab"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 $1 {Center} (1. d4 d5) e5 1-0\n', encoding="utf-8")
         press("Open source…")
         dialog("Open source", si4_source)
-        wait(lambda: has("SCID family fixture"), "SCID source preview missing")
+        assert_selected_event("si4-source.pgn", "SCID family fixture",
+                              "White wins, 1–0", 2, "Alice", "Bob")
         press("SCID folder")
         wait(lambda: selected_format("SCID folder"), "SCID destination format missing")
         press("Choose destination…")
@@ -1021,7 +1054,8 @@ try:
         bench_source.write_text('[Event "Brett benchmark fixture"]\n[Site "Lab"]\n[Date "2026.01.01"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 1-0\n', encoding="utf-8")
         press("Open source…")
         dialog("Open source", bench_source)
-        wait(lambda: has("Brett benchmark fixture"), "Independent export source preview missing")
+        assert_selected_event("benchmark-source.pgn", "Brett benchmark fixture",
+                              "White wins, 1–0", 2, "Alice", "Bob")
         press("More drivers…")
         press("Compare Brett export…")
         wait(lambda: has("Benchmark completed: 1 record; 2 measured driver lanes."), "Bundled Brett benchmark did not complete without a chooser", 45)
@@ -1139,7 +1173,8 @@ try:
         long_hash = hashlib.sha256(long_source.read_bytes()).hexdigest()
         press("Open source…")
         dialog("Open source", long_source)
-        wait(lambda: has("Cancellation fixture"), "Long source preview missing")
+        assert_selected_event("cancel-source.pgn", "Cancellation fixture",
+                              "Result missing", 4, "?", "?")
         press("Choose destination…")
         dialog("Choose destination", cancelled)
         wait(lambda: has("Ready to convert."), "Cancellation destination preflight missing")
@@ -1374,7 +1409,9 @@ try:
         xdo("windowsize", main_window, 1160, 820)
         wait(lambda: window_size()==(1160,820), "Default window not restored after five-format suite")
         press("Convert")
-        wait(lambda: has("Start conversion") and has("Cancellation fixture"), "Conversion workspace was not preserved")
+        wait(lambda: has("Start conversion") and has("cancel-source.pgn"), "Conversion workspace was not preserved")
+        assert_selected_event("cancel-source.pgn", "Cancellation fixture",
+                              "Result missing", 4, "?", "?")
         checks["format_suite_mode_preserved"] = True
         report["status"] = "passed"
 except Exception as exc:
