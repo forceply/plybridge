@@ -130,16 +130,25 @@ impl Games {
                 underline: None,
                 strikethrough: None,
             };
-            window.text_system().shape_text(
-                text, px(16. * scale), &[run], Some(wrap_width), Some(2)
-            ).map_or(2, |lines| {
-                lines.iter().map(|line| line.wrap_boundaries().len() + 1)
-                    .sum::<usize>().clamp(1, 2)
-            })
+            window
+                .text_system()
+                .shape_text(text, px(16. * scale), &[run], Some(wrap_width), Some(2))
+                .map_or(2, |lines| {
+                    lines
+                        .iter()
+                        .map(|line| line.wrap_boundaries().len() + 1)
+                        .sum::<usize>()
+                        .clamp(1, 2)
+                })
         };
-        let max_lines = self.0.iter().map(|record| {
-            count_lines(record.white.as_deref()) + count_lines(record.black.as_deref())
-        }).max().unwrap_or(2);
+        let max_lines = self
+            .0
+            .iter()
+            .map(|record| {
+                count_lines(record.white.as_deref()) + count_lines(record.black.as_deref())
+            })
+            .max()
+            .unwrap_or(2);
         // Allow 26 logical pixels per line plus 16 for spacing/padding;
         // reserve both players even with a two-line name.
         (16. + 26. * max_lines as f32) * scale
@@ -201,11 +210,17 @@ impl TableDelegate for Games {
                 .gap_1()
                 .overflow_hidden()
                 .child(
-                    div().whitespace_normal().max_h(max_name_height).overflow_hidden()
+                    div()
+                        .whitespace_normal()
+                        .max_h(max_name_height)
+                        .overflow_hidden()
                         .child(record.white.as_deref().unwrap_or("?").to_owned()),
                 )
                 .child(
-                    div().whitespace_normal().max_h(max_name_height).overflow_hidden()
+                    div()
+                        .whitespace_normal()
+                        .max_h(max_name_height)
+                        .overflow_hidden()
                         .child(record.black.as_deref().unwrap_or("?").to_owned()),
                 )
         } else if self.compact() {
