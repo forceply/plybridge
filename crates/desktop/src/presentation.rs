@@ -27,6 +27,33 @@ pub(crate) fn cancelled_status(verified: bool) -> &'static str {
     }
 }
 
+/// A successful report may still contain scoped, failed, or unavailable
+/// workloads. Only a Valid case with exact membership counts as verified;
+/// show every other category rather than presenting a misleading all-green
+/// summary. The visible text is also the exact accessible live status.
+pub(crate) fn query_completion(
+    observations: impl IntoIterator<Item = (plybridge_conversion::BenchmarkStatus, bool)>,
+) -> String {
+    use plybridge_conversion::BenchmarkStatus;
+    let (mut verified, mut scoped, mut invalid, mut unavailable) = (0, 0, 0, 0);
+    for (status, full_membership_verified) in observations {
+        match status {
+            BenchmarkStatus::Valid if full_membership_verified => verified += 1,
+            BenchmarkStatus::Scoped => scoped += 1,
+            BenchmarkStatus::Unavailable => unavailable += 1,
+            BenchmarkStatus::Valid | BenchmarkStatus::Invalid => invalid += 1,
+        }
+    }
+    let total = verified + scoped + invalid + unavailable;
+    let mut summary = format!("{verified}/{total} query workloads verified");
+    for (count, reason) in [(scoped, "scoped"), (invalid, "invalid"), (unavailable, "unavailable")] {
+        if count > 0 {
+            summary.push_str(&format!(" · {count} {reason}"));
+        }
+    }
+    summary
+}
+
 pub(crate) fn relative_read_time(time: f64, best: f64, wide: bool) -> String {
     // "Time vs fastest" describes elapsed-duration ratio, not speedup.
     let ratio = if (time - best).abs() <= f64::EPSILON {
@@ -164,6 +191,16 @@ mod tests {
             "Staged output verified; publication not completed."
         );
     }
+    #[test]
+    fn query_summary_does_not_count_scoped_or_unverified_membership_as_verified() {
+        use plybridge_conversion::BenchmarkStatus::*;
+        assert_eq!(query_completion([(Valid, true); 6]), "6/6 query workloads verified");
+        assert_eq!(
+            query_completion([(Valid, true), (Scoped, true), (Invalid, true), (Unavailable, false), (Valid, false)]),
+            "1/5 query workloads verified · 1 scoped · 2 invalid · 1 unavailable"
+        );
+    }
+
     #[test]
     fn relative_time_expresses_duration_not_speed() {
         assert_eq!(

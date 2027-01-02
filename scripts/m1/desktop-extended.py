@@ -146,6 +146,34 @@ def assert_button_visible(name, min_height):
         return None
     measured = wait(visible, f"Primary action {name} not visible", 5)
     checks.setdefault("query_receipt_action_geometry", []).append({**measured, "window": [width, height]})
+    return measured
+
+
+def assert_query_header_visible(scale):
+    width, height = window_size()
+    def visible_heading():
+        data, accessible = at.tree(app)
+        matches = []
+        for item, node in zip(data, accessible):
+            if item["role"] != "label" or item["name"] != "Query benchmark":
+                continue
+            component = node.get_component_iface()
+            if component is None:
+                continue
+            r = component.get_extents(at.Atspi.CoordType.WINDOW)
+            rect = {"name": item["name"], "role": item["role"], "x": r.x, "y": r.y,
+                    "width": r.width, "height": r.height}
+            if in_viewport(rect, width, height, 16):
+                matches.append(rect)
+        return matches[0] if len(matches) == 1 else None
+    heading = wait(visible_heading, "Query heading does not fit the actual viewport", 5)
+    back = assert_button_visible("Back to conversion", int(44 * scale / 100))
+    save = assert_button_visible("Save query benchmark receipt…", int(44 * scale / 100))
+    assert back["width"] < width / 2, "Back action still spans the workspace"
+    assert not has("Representative query benchmark"), "Long clipped heading regressed"
+    checks.setdefault("query_header_fit", []).append({
+        "scale": scale, "window": [width, height], "heading": heading, "back": back, "save": save,
+    })
 
 
 def assert_preview_focus(ordinal=None, scale=100):
@@ -953,11 +981,11 @@ try:
             press("Smaller text")
             wait(lambda: has(f"Text size {percent}%"), "Badge scale not restored")
         press("Benchmark queries")
-        wait(lambda: has("Query benchmark complete: 6 of 6 workloads verified"), "Representative query benchmark failed", 45)
-        wait(lambda: has("Representative query benchmark"), "Query-only results panel missing")
+        wait(lambda: has("6/6 query workloads verified"), "Representative query benchmark failed", 45)
+        wait(lambda: has("Query benchmark"), "Query-only results panel missing")
         assert has("Count / stats:") and has("First page:") and has("Games:")
         assert has("Back to conversion") and not has("Choose destination…") and not has("Start conversion"), "Inactive conversion inspector leaked into query report"
-        assert_button_visible("Save query benchmark receipt…", 44)
+        assert_query_header_visible(100)
         assert not has("Previous conversion") and not has("Verified conversion:"), "Prior conversion crowded current query result"
         press("Show technical details")
         wait(lambda: has("Previous conversion") and has("Verified conversion:"), "Previous receipt missing from disclosure")
@@ -972,7 +1000,7 @@ try:
         wait(lambda: "Save query benchmark receipt…" in focused(), "Query receipt chooser focus not restored")
         query_report = json.loads(query_receipt.read_text())
         assert len(query_report["cases"]) == 6 and all(c["full_membership_verified"] for c in query_report["cases"])
-        assert has("Query benchmark complete: 6 of 6 workloads verified"), "Save action replaced current benchmark identity"
+        assert has("6/6 query workloads verified"), "Save action replaced current benchmark identity"
         checks["keyboard_query_receipt"] = True
         screenshot("desktop-query-benchmark-saved.png")
         # Export the older conversion separately and return through Compare.
@@ -986,18 +1014,18 @@ try:
         earlier_report = json.loads(earlier.read_text())
         assert earlier_report["outcome"] == "completed" and earlier_report["verification"]["equal"]
         assert "cases" not in earlier_report
-        assert has("Query benchmark complete: 6 of 6 workloads verified")
+        assert has("6/6 query workloads verified")
         press("Compare formats")
         wait(lambda: selected_format("Compare formats") and has("Start format benchmark"), "Mode switch failed")
-        assert not has("Query benchmark complete:") and not has("Earlier conversion receipt exported.")
+        assert not has("query workloads verified") and not has("Earlier conversion receipt exported.")
         press("Convert")
-        wait(lambda: selected_format("Convert") and has("Query benchmark complete: 6 of 6 workloads verified"), "Convert benchmark was not restored")
+        wait(lambda: selected_format("Convert") and has("6/6 query workloads verified"), "Convert benchmark was not restored")
         assert has("Earlier conversion receipt exported.") and has("Save query benchmark receipt…")
         # Back retains the completed route and the exact current query receipt,
         # and reopening does not rerun the benchmark or change its feedback.
         press("Back to conversion")
         wait(lambda: has("View query results") and has("Start conversion") and has("converted.scid4"), "Conversion state not restored")
-        assert not has("Save query benchmark receipt…") and not has("Query benchmark complete:")
+        assert not has("Save query benchmark receipt…") and not has("query workloads verified")
         wait(lambda: "View query results" in focused(), "Return-to-results focus not restored")
         press("View query results")
         wait(lambda: has("Save query benchmark receipt…") and has("Earlier conversion receipt exported."), "Saved query result lost after reopening")
@@ -1011,7 +1039,7 @@ try:
         for percent in (125, 150, 175, 200):
             press("Larger text")
             wait(lambda: has(f"Text size {percent}%"), "Query result scale not applied")
-        assert_button_visible("Save query benchmark receipt…", 88)
+        assert_query_header_visible(200)
         navigate("Save query benchmark receipt…")
         assert_focus_visible("Save query benchmark receipt…", 88)
         screenshot("desktop-query-benchmark-narrow-200.png")

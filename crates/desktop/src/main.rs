@@ -880,14 +880,8 @@ impl Workspace {
                                 }
                             }
                             Finished::QueryBenchmark(Ok(report)) => {
-                                let verified = report
-                                    .cases
-                                    .iter()
-                                    .filter(|c| c.full_membership_verified)
-                                    .count();
-                                this.status = format!(
-                                    "Query benchmark complete: {verified} of {} workloads verified",
-                                    report.cases.len()
+                                this.status = presentation::query_completion(
+                                    report.cases.iter().map(|case| (case.status, case.full_membership_verified)),
                                 );
                                 this.query_benchmark_report = Some(report);
                                 this.focus_reveal.scroll.set_offset(point(px(0.), px(0.)));
@@ -1786,13 +1780,23 @@ impl Render for Workspace {
                 .border_color(cx.theme().border)
                 .rounded_md();
             for (i, c) in r.cases.iter().enumerate() {
-                let status = match c.status {
+                // Keep individual badges consistent with the summary even
+                // if a malformed report omits required full membership.
+                let display_status = if c.status == core::BenchmarkStatus::Valid
+                    && !c.full_membership_verified
+                {
+                    core::BenchmarkStatus::Invalid
+                } else {
+                    c.status
+                };
+                let status = match display_status {
                     core::BenchmarkStatus::Valid => "Verified",
-                    core::BenchmarkStatus::Scoped => "Verified projection",
+                    core::BenchmarkStatus::Scoped if c.full_membership_verified => "Verified projection",
+                    core::BenchmarkStatus::Scoped => "Scoped",
                     core::BenchmarkStatus::Invalid => "Invalid",
                     core::BenchmarkStatus::Unavailable => "Unavailable",
                 };
-                let tone = benchmark_tone(c.status);
+                let tone = benchmark_tone(display_status);
                 let mut row = div()
                     .id(("query-benchmark-row", i))
                     .v_flex()
@@ -1811,7 +1815,9 @@ impl Render for Workspace {
                             .child(
                                 Label::new(c.operation.clone())
                                     .id(("query-benchmark-case", i))
-                                    .font_semibold(),
+                                    .font_semibold()
+                                    .min_w_0()
+                                    .whitespace_normal(),
                             )
                             .child(semantic_badge(
                                 tone,
@@ -1883,6 +1889,11 @@ impl Render for Workspace {
             let save_action = reveal.wrap(
                 save_button
                     .label(if query {
+                        "Save receipt"
+                    } else {
+                        "Save benchmark receipt…"
+                    })
+                    .accessibility_label(if query {
                         "Save query benchmark receipt…"
                     } else {
                         "Save benchmark receipt…"
@@ -2327,10 +2338,13 @@ impl Render for Workspace {
                 .justify_between()
                 .gap_2()
                 .child(
-                    Label::new("Representative query benchmark")
+                    Label::new("Query benchmark")
                         .id("query-result-heading")
                         .text_xl()
-                        .font_semibold(),
+                        .line_height(rems(1.6))
+                        .font_semibold()
+                        .min_w_0()
+                        .whitespace_normal(),
                 );
             if let Some(save_action) = query_save_action {
                 header = header.child(save_action);
@@ -2342,25 +2356,32 @@ impl Render for Workspace {
                 .w_full()
                 .min_w_0()
                 .child(
-                    reveal.wrap(
-                        Button::new("query-result-back")
-                            .label("Back to conversion")
-                            .h(control_height)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.query_result_dismissed = true;
-                                this.query_saved_feedback = this.action_feedback.take();
-                                if let Some(previous_status) = &this.query_previous_status {
-                                    this.status = previous_status.clone();
-                                }
-                                this.focus_reveal.scroll.set_offset(point(px(0.), px(0.)));
-                                this.query_return_focus.focus(window, cx);
-                                cx.notify();
-                            })),
+                    div().h_flex().items_center().child(
+                        reveal.wrap(
+                            Button::new("query-result-back")
+                                .label("Back")
+                                .accessibility_label("Back to conversion")
+                                .icon(IconName::ChevronLeft)
+                                .h(control_height)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.query_result_dismissed = true;
+                                    this.query_saved_feedback = this.action_feedback.take();
+                                    if let Some(previous_status) = &this.query_previous_status {
+                                        this.status = previous_status.clone();
+                                    }
+                                    this.focus_reveal.scroll.set_offset(point(px(0.), px(0.)));
+                                    this.query_return_focus.focus(window, cx);
+                                    cx.notify();
+                                })),
+                        ),
                     ),
                 )
                 .child(header)
                 .child(
-                    Label::new(format!("{source_label} · {source_info}")).id("query-result-source"),
+                    Label::new(format!("{source_label} · {source_info}"))
+                        .id("query-result-source")
+                        .min_w_0()
+                        .whitespace_normal(),
                 )
                 .child(
                     LiveRegion::new(
@@ -2370,7 +2391,9 @@ impl Render for Workspace {
                             .unwrap_or(&self.status)
                             .clone(),
                     )
-                    .font_semibold(),
+                    .font_semibold()
+                    .min_w_0()
+                    .whitespace_normal(),
                 );
             for (index, warning) in info.warnings.iter().enumerate() {
                 body = body.child(Label::new(warning.clone()).id(("query-source-warning", index)));
@@ -3020,6 +3043,7 @@ mod native_icon_assets_tests {
     fn installed_native_asset_source_contains_every_workspace_icon() {
         for icon in [
             IconName::Check,
+            IconName::ChevronLeft,
             IconName::FileText,
             IconName::FolderOpen,
             IconName::Info,
