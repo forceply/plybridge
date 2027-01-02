@@ -163,8 +163,10 @@ fn query_metric(case: Option<&core::FormatSuiteQueryCase>) -> String {
                     seconds(Some(t))
                 }
             }
-            _ if matches!(case.status, core::BenchmarkStatus::Valid | core::BenchmarkStatus::Scoped)
-                && case.membership_sha256.is_none() =>
+            _ if matches!(
+                case.status,
+                core::BenchmarkStatus::Valid | core::BenchmarkStatus::Scoped
+            ) && case.membership_sha256.is_none() =>
             {
                 "Not verified".into()
             }
@@ -722,7 +724,10 @@ impl Workspace {
         let requested = grouped(report.requested_records);
         let mut result = card(cx)
             .id("suite-result-card")
-            .child(heading("suite-results-heading", "Format comparison results"))
+            .child(heading(
+                "suite-results-heading",
+                "Format comparison results",
+            ))
             .child(
                 LiveRegion::new(
                     "format-suite-status",
@@ -800,10 +805,7 @@ impl Workspace {
             .flatten();
         let scale = self.scale as f32 / 100.;
         let wide_summary = window.viewport_size().width >= px(1100. * scale);
-        let mut summary = div()
-            .id("suite-comparison-summary")
-            .v_flex()
-            .gap_2();
+        let mut summary = div().id("suite-comparison-summary").v_flex().gap_2();
         let mut body = TableBody::new();
         let mut rejected = div().id("suite-summary-rejections").v_flex().gap_1();
         let mut has_rejected = false;

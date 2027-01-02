@@ -170,10 +170,7 @@ mod tests {
             relative_read_time(1.57, 1., false),
             "Time vs fastest: 1.57×"
         );
-        assert_eq!(
-            relative_read_time(1.57, 1., true),
-            "1.57×"
-        );
+        assert_eq!(relative_read_time(1.57, 1., true), "1.57×");
         assert_eq!(relative_read_time(1., 1., true), "Fastest");
     }
 }

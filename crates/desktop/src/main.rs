@@ -126,9 +126,9 @@ impl TableDelegate for Games {
         // Reserve space for the native scrollbar and the frame, rather than
         // forcing a minimum grid width that hides the result at 200%.
         let width = self.2 as f32;
-        Column::new(name, name).width(px(
-            (width * self.width_fraction(column)).floor() * self.1.max(100) as f32 / 100.
-        ))
+        Column::new(name, name).width(px((width * self.width_fraction(column)).floor()
+            * self.1.max(100) as f32
+            / 100.))
     }
     fn render_th(
         &mut self,
@@ -150,21 +150,26 @@ impl TableDelegate for Games {
         _: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         let cell = div().w_full().min_w_0();
-        if self.compact() && column == 1 && let Some(record) = self.0.get(row) {
+        if self.compact()
+            && column == 1
+            && let Some(record) = self.0.get(row)
+        {
             // Two wrapped, explicitly labelled names, without a clipped
             // event column. Extremely long values still have exact AX and
             // selected-record detail; the result is a separate visible cell.
             cell.v_flex()
                 .gap_1()
                 .overflow_hidden()
-                .child(div().whitespace_normal().child(format!(
-                    "White: {}",
-                    record.white.as_deref().unwrap_or("?")
-                )))
-                .child(div().whitespace_normal().child(format!(
-                    "Black: {}",
-                    record.black.as_deref().unwrap_or("?")
-                )))
+                .child(
+                    div()
+                        .whitespace_normal()
+                        .child(format!("White: {}", record.white.as_deref().unwrap_or("?"))),
+                )
+                .child(
+                    div()
+                        .whitespace_normal()
+                        .child(format!("Black: {}", record.black.as_deref().unwrap_or("?"))),
+                )
         } else if self.compact() {
             cell.whitespace_normal().child(self.cell(row, column))
         } else {
@@ -2180,11 +2185,17 @@ impl Render for Workspace {
                                 && let Some(receipt) = &this.brett_receipt
                             {
                                 let message = match core::export_brett_receipt(&path, receipt) {
-                                    Ok(()) if this.latest_benchmark && !this.query_result_dismissed => {
+                                    Ok(())
+                                        if this.latest_benchmark
+                                            && !this.query_result_dismissed =>
+                                    {
                                         "Earlier Brett receipt exported.".into()
                                     }
                                     Ok(()) => "Brett receipt exported.".into(),
-                                    Err(e) if this.latest_benchmark && !this.query_result_dismissed => {
+                                    Err(e)
+                                        if this.latest_benchmark
+                                            && !this.query_result_dismissed =>
+                                    {
                                         format!("Earlier Brett receipt export failed: {e}")
                                     }
                                     Err(e) => format!("Receipt export failed: {e}"),
@@ -2218,11 +2229,17 @@ impl Render for Workspace {
                                 && let Some(receipt) = &this.receipt
                             {
                                 let message = match core::export_receipt(&path, receipt) {
-                                    Ok(()) if this.latest_benchmark && !this.query_result_dismissed => {
+                                    Ok(())
+                                        if this.latest_benchmark
+                                            && !this.query_result_dismissed =>
+                                    {
                                         "Earlier conversion receipt exported.".into()
                                     }
                                     Ok(()) => "Receipt exported.".into(),
-                                    Err(e) if this.latest_benchmark && !this.query_result_dismissed => {
+                                    Err(e)
+                                        if this.latest_benchmark
+                                            && !this.query_result_dismissed =>
+                                    {
                                         format!("Earlier conversion receipt export failed: {e}")
                                     }
                                     Err(e) => format!("Receipt export failed: {e}"),
@@ -2289,11 +2306,16 @@ impl Render for Workspace {
                     ),
                 )
                 .child(header)
-                .child(Label::new(format!("{source_label} · {source_info}")).id("query-result-source"))
+                .child(
+                    Label::new(format!("{source_label} · {source_info}")).id("query-result-source"),
+                )
                 .child(
                     LiveRegion::new(
                         "conversion-status",
-                        self.benchmark_status.as_ref().unwrap_or(&self.status).clone(),
+                        self.benchmark_status
+                            .as_ref()
+                            .unwrap_or(&self.status)
+                            .clone(),
                     )
                     .font_semibold(),
                 );
@@ -2672,9 +2694,10 @@ impl Render for Workspace {
                             .font_semibold(),
                     )
                     .child(actions)
-                    .when(self.receipt.is_some() || self.brett_receipt.is_some(), |this| {
-                        this.child(receipt_actions)
-                    }),
+                    .when(
+                        self.receipt.is_some() || self.brett_receipt.is_some(),
+                        |this| this.child(receipt_actions),
+                    ),
             );
         }
         inspector = inspector.child(technical_button);
