@@ -376,7 +376,11 @@ fn build_lane(
                 return Ok(());
             }
         };
-        let receipt = execute_brett_write(p, stage.cancel(), &mut *progress);
+        let mut last_phase = None;
+        let receipt = execute_brett_write(p, stage.cancel(), |update| {
+            last_phase = Some(update.phase);
+            progress(update);
+        });
         lane.report.builder_executable_sha256 = receipt.executable_sha256.clone();
         fail_if_interrupted(stage, user)?;
         if receipt.outcome != Outcome::Completed {
@@ -385,7 +389,19 @@ fn build_lane(
             } else {
                 receipt.errors.join("; ")
             };
-            invalidate_lane(lane, BenchmarkStatus::Invalid, reason);
+            let phase = match last_phase {
+                Some(Phase::Writing) => "writing",
+                Some(Phase::Verifying) => "verifying",
+                Some(Phase::Finalizing) => "finalizing",
+                None => "admission / staged input preparation",
+            };
+            let verified = receipt.verification.as_ref().is_some_and(|v| v.logical.equal);
+            // Failed lanes remain invalid; this is diagnostic context only,
+            // not an accepted readback or eligible timing.
+            invalidate_lane(lane, BenchmarkStatus::Invalid, format!(
+                "Brett writer failed during {phase} (readback verified: {verified}; staging residue: {}): {reason}",
+                receipt.staging_residue.is_some()
+            ));
             return Ok(());
         }
         if let Some(v) = receipt.verification {
