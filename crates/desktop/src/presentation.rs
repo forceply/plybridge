@@ -46,7 +46,11 @@ pub(crate) fn query_completion(
     }
     let total = verified + scoped + invalid + unavailable;
     let mut summary = format!("{verified}/{total} query workloads verified");
-    for (count, reason) in [(scoped, "scoped"), (invalid, "invalid"), (unavailable, "unavailable")] {
+    for (count, reason) in [
+        (scoped, "scoped"),
+        (invalid, "invalid"),
+        (unavailable, "unavailable"),
+    ] {
         if count > 0 {
             summary.push_str(&format!(" · {count} {reason}"));
         }
@@ -194,9 +198,18 @@ mod tests {
     #[test]
     fn query_summary_does_not_count_scoped_or_unverified_membership_as_verified() {
         use plybridge_conversion::BenchmarkStatus::*;
-        assert_eq!(query_completion([(Valid, true); 6]), "6/6 query workloads verified");
         assert_eq!(
-            query_completion([(Valid, true), (Scoped, true), (Invalid, true), (Unavailable, false), (Valid, false)]),
+            query_completion([(Valid, true); 6]),
+            "6/6 query workloads verified"
+        );
+        assert_eq!(
+            query_completion([
+                (Valid, true),
+                (Scoped, true),
+                (Invalid, true),
+                (Unavailable, false),
+                (Valid, false)
+            ]),
             "1/5 query workloads verified · 1 scoped · 2 invalid · 1 unavailable"
         );
     }

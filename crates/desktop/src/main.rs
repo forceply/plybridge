@@ -881,7 +881,10 @@ impl Workspace {
                             }
                             Finished::QueryBenchmark(Ok(report)) => {
                                 this.status = presentation::query_completion(
-                                    report.cases.iter().map(|case| (case.status, case.full_membership_verified)),
+                                    report
+                                        .cases
+                                        .iter()
+                                        .map(|case| (case.status, case.full_membership_verified)),
                                 );
                                 this.query_benchmark_report = Some(report);
                                 this.focus_reveal.scroll.set_offset(point(px(0.), px(0.)));
@@ -1782,16 +1785,17 @@ impl Render for Workspace {
             for (i, c) in r.cases.iter().enumerate() {
                 // Keep individual badges consistent with the summary even
                 // if a malformed report omits required full membership.
-                let display_status = if c.status == core::BenchmarkStatus::Valid
-                    && !c.full_membership_verified
-                {
-                    core::BenchmarkStatus::Invalid
-                } else {
-                    c.status
-                };
+                let display_status =
+                    if c.status == core::BenchmarkStatus::Valid && !c.full_membership_verified {
+                        core::BenchmarkStatus::Invalid
+                    } else {
+                        c.status
+                    };
                 let status = match display_status {
                     core::BenchmarkStatus::Valid => "Verified",
-                    core::BenchmarkStatus::Scoped if c.full_membership_verified => "Verified projection",
+                    core::BenchmarkStatus::Scoped if c.full_membership_verified => {
+                        "Verified projection"
+                    }
                     core::BenchmarkStatus::Scoped => "Scoped",
                     core::BenchmarkStatus::Invalid => "Invalid",
                     core::BenchmarkStatus::Unavailable => "Unavailable",
