@@ -1388,10 +1388,7 @@ mod tests {
         assert_eq!(short_query_name(&case.operation), "Opening explorer");
         assert_eq!(query_metric(Some(&case)), "Verified · 1.000 ms");
         case.status = core::BenchmarkStatus::Scoped;
-        assert_eq!(
-            query_metric(Some(&case)),
-            "Scoped · 1.000 ms"
-        );
+        assert_eq!(query_metric(Some(&case)), "Scoped · 1.000 ms");
         for status in [
             core::BenchmarkStatus::Invalid,
             core::BenchmarkStatus::Unavailable,

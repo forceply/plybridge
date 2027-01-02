@@ -1,4 +1,6 @@
-use plybridge_conversion::{BenchmarkStatus, Cancel, benchmark_si4_write, export_benchmark_receipt};
+use plybridge_conversion::{
+    BenchmarkStatus, Cancel, benchmark_si4_write, export_benchmark_receipt,
+};
 use std::{fs, path::Path};
 
 const RICH: &str = concat!(
