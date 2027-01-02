@@ -106,6 +106,45 @@ impl Games {
             _ => String::new(),
         }
     }
+    fn compact_row_height(&self, window: &Window) -> f32 {
+        let scale = self.1.max(100) as f32 / 100.;
+        // Measure the exact displayed names with the native text shaper at
+        // the selected font size and a conservative inner column width. At
+        // most 40 preview records are displayed. Extremely long/malformed
+        // names remain fully available via AX and selected detail; never
+        // shape unbounded text merely to choose a row height.
+        let wrap_width = px(((self.2 as f32 * 0.62).floor() - 24.).max(1.) * scale);
+        let style = window.text_style();
+        let font = style.font();
+        let count_lines = |name: Option<&str>| -> usize {
+            let name = name.unwrap_or("?");
+            if name.len() > 512 {
+                return 2;
+            }
+            let text: SharedString = name.to_owned().into();
+            let run = TextRun {
+                len: text.len(),
+                font: font.clone(),
+                color: style.color,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            window.text_system().shape_text(
+                text, px(16. * scale), &[run], Some(wrap_width), Some(2)
+            ).map_or(2, |lines| {
+                lines.iter().map(|line| line.wrap_boundaries().len() + 1)
+                    .sum::<usize>().clamp(1, 2)
+            })
+        };
+        let max_lines = self.0.iter().map(|record| {
+            count_lines(record.white.as_deref()) + count_lines(record.black.as_deref())
+        }).max().unwrap_or(2);
+        // Allow 26 logical pixels per line plus 16 for spacing/padding;
+        // reserve both players even with a two-line name.
+        (16. + 26. * max_lines as f32) * scale
+    }
+
     fn width_fraction(&self, column: usize) -> f32 {
         if self.compact() {
             [0.13, 0.62, 0.25][column]
@@ -154,21 +193,20 @@ impl TableDelegate for Games {
             && column == 1
             && let Some(record) = self.0.get(row)
         {
-            // Two wrapped, explicitly labelled names, without a clipped
-            // event column. Extremely long values still have exact AX and
-            // selected-record detail; the result is a separate visible cell.
+            // Chess notation order is White then Black. The cell AX name
+            // remains explicitly labelled by colour (cell_label below),
+            // while visual rows do not repeat the words White/Black.
+            let max_name_height = px(52. * self.1.max(100) as f32 / 100.);
             cell.v_flex()
                 .gap_1()
                 .overflow_hidden()
                 .child(
-                    div()
-                        .whitespace_normal()
-                        .child(format!("White: {}", record.white.as_deref().unwrap_or("?"))),
+                    div().whitespace_normal().max_h(max_name_height).overflow_hidden()
+                        .child(record.white.as_deref().unwrap_or("?").to_owned()),
                 )
                 .child(
-                    div()
-                        .whitespace_normal()
-                        .child(format!("Black: {}", record.black.as_deref().unwrap_or("?"))),
+                    div().whitespace_normal().max_h(max_name_height).overflow_hidden()
+                        .child(record.black.as_deref().unwrap_or("?").to_owned()),
                 )
         } else if self.compact() {
             cell.whitespace_normal().child(self.cell(row, column))
@@ -2837,11 +2875,11 @@ impl Render for Workspace {
             // Occupy the useful work area with actual rows, not a huge empty
             // table. The preview's independent native scroll keeps the outer
             // route controls accessible; long names retain full AX labels.
-            let row_height = (if self.table.read(cx).delegate().compact() {
-                if base_table_width >= 500 { 88. } else { 108. }
+            let row_height = if self.table.read(cx).delegate().compact() {
+                self.table.read(cx).delegate().compact_row_height(window)
             } else {
-                40.
-            }) * scale;
+                40. * scale
+            };
             let header_height = 46. * scale;
             let available = (window.viewport_size().height.as_f32() - 220. * scale)
                 .max(header_height + 2. * row_height);
