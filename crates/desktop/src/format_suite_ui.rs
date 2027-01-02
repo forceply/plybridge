@@ -157,13 +157,18 @@ fn query_metric(case: Option<&core::FormatSuiteQueryCase>) -> String {
                     && t.is_finite()
                     && t >= 0. =>
             {
-                let status = if case.status == core::BenchmarkStatus::Scoped {
-                    "Scoped"
+                if case.status == core::BenchmarkStatus::Scoped {
+                    format!("Scoped · {}", seconds(Some(t)))
                 } else {
-                    status_name(case.status)
-                };
-                format!("{status} · {}", seconds(Some(t)))
+                    seconds(Some(t))
+                }
             }
+            _ if matches!(case.status, core::BenchmarkStatus::Valid | core::BenchmarkStatus::Scoped)
+                && case.membership_sha256.is_none() =>
+            {
+                "Not verified".into()
+            }
+            _ if case.status == core::BenchmarkStatus::Valid => "Verified · Not measured".into(),
             _ => status_name(case.status).into(),
         },
     )
@@ -717,28 +722,12 @@ impl Workspace {
         let requested = grouped(report.requested_records);
         let mut result = card(cx)
             .id("suite-result-card")
+            .child(heading("suite-results-heading", "Format comparison results"))
             .child(
-                div()
-                    .h_flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(heading(
-                        "suite-results-heading",
-                        "Format comparison results",
-                    ))
-                    .child(LiveRegion::new(
-                        "format-suite-status",
-                        "Format comparison complete",
-                    )),
-            )
-            .child(
-                Label::new(format!(
-                    "Same corpus: {selected} games · requested up to {requested}"
-                ))
-                .id("suite-corpus-summary")
-                .text_xl()
+                LiveRegion::new(
+                    "format-suite-status",
+                    format!("Same corpus: {selected} games · requested up to {requested}"),
+                )
                 .font_semibold(),
             )
             .child(
@@ -814,11 +803,7 @@ impl Workspace {
         let mut summary = div()
             .id("suite-comparison-summary")
             .v_flex()
-            .gap_2()
-            .child(heading(
-                "suite-summary-heading",
-                "Format comparison summary",
-            ));
+            .gap_2();
         let mut body = TableBody::new();
         let mut rejected = div().id("suite-summary-rejections").v_flex().gap_1();
         let mut has_rejected = false;
@@ -854,12 +839,22 @@ impl Workspace {
                 format!("Build: {}", seconds(lane.build_seconds))
             })
             .id(("suite-summary-build", index));
-            let mut read = format!(
-                "{}{}: {}",
-                if wide_summary { "" } else { "Full read — " },
-                status_name(lane.read_status),
-                seconds(lane.read_median_seconds)
-            );
+            let mut read = if lane.status == core::BenchmarkStatus::Valid
+                && lane.read_status == core::BenchmarkStatus::Valid
+            {
+                if wide_summary {
+                    seconds(lane.read_median_seconds)
+                } else {
+                    format!("Full read: {}", seconds(lane.read_median_seconds))
+                }
+            } else {
+                format!(
+                    "{}{}: {}",
+                    if wide_summary { "" } else { "Full read — " },
+                    status_name(lane.read_status),
+                    seconds(lane.read_median_seconds)
+                )
+            };
             if report.source_unchanged
                 && lane.read_status == core::BenchmarkStatus::Valid
                 && let Some(rate) = lane.read_records_per_second
@@ -959,7 +954,7 @@ impl Workspace {
                     ("Storage", 1),
                     ("Build", 1),
                     ("Full read", 2),
-                    ("Measured comparison", 2),
+                    ("Time vs fastest", 2),
                 ]
                 .into_iter()
                 .enumerate()
@@ -1085,9 +1080,8 @@ impl Workspace {
             .v_flex()
             .gap_2()
             .child(heading("suite-query-overview-heading", "Query results"))
-            .child(Label::new("Median count / statistics time").id("suite-query-timing-scope"))
             .child(
-                Label::new("Queries — independently timed; not ranked. Scoped = limited verified work; see comparison evidence.")
+                Label::new("Queries — independently timed; not ranked. Times without a status are verified count/statistics medians. Scoped = limited verified work.")
                     .id("suite-query-scope"),
             );
         if let Some(first) = report.lanes.first() {
@@ -1128,6 +1122,7 @@ impl Workspace {
                             TableCell::new().child(
                                 Label::new(query_metric(observation))
                                     .w_full()
+                                    .py_1()
                                     .min_w_0()
                                     .whitespace_normal()
                                     .id(("suite-query-overview-cell", qindex * 100 + index)),
@@ -1386,7 +1381,7 @@ mod tests {
             median_first_page_seconds: None,
         };
         assert_eq!(short_query_name(&case.operation), "Opening explorer");
-        assert_eq!(query_metric(Some(&case)), "Verified · 1.000 ms");
+        assert_eq!(query_metric(Some(&case)), "1.000 ms");
         case.status = core::BenchmarkStatus::Scoped;
         assert_eq!(query_metric(Some(&case)), "Scoped · 1.000 ms");
         for status in [
@@ -1398,7 +1393,12 @@ mod tests {
         }
         case.status = core::BenchmarkStatus::Valid;
         case.median_count_or_statistics_seconds = Some(f64::NAN);
-        assert_eq!(query_metric(Some(&case)), "Verified");
+        assert_eq!(query_metric(Some(&case)), "Verified · Not measured");
+        case.membership_sha256 = None;
+        case.median_count_or_statistics_seconds = Some(0.001);
+        assert_eq!(query_metric(Some(&case)), "Not verified");
+        case.status = core::BenchmarkStatus::Scoped;
+        assert_eq!(query_metric(Some(&case)), "Not verified");
         assert_eq!(query_metric(None), "Unavailable");
     }
     #[test]

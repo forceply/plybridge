@@ -27,15 +27,17 @@ pub(crate) fn cancelled_status(verified: bool) -> &'static str {
     }
 }
 
-pub(crate) fn relative_read_time(time: f64, best: f64, multiline: bool) -> String {
-    if (time - best).abs() <= f64::EPSILON {
-        "Fastest measured read".into()
+pub(crate) fn relative_read_time(time: f64, best: f64, wide: bool) -> String {
+    // "Time vs fastest" describes elapsed-duration ratio, not speedup.
+    let ratio = if (time - best).abs() <= f64::EPSILON {
+        "Fastest".into()
     } else {
-        format!(
-            "{:.2}×{}as long as fastest",
-            time / best,
-            if multiline { "\n" } else { " " }
-        )
+        format!("{:.2}×", time / best)
+    };
+    if wide {
+        ratio
+    } else {
+        format!("Time vs fastest: {ratio}")
     }
 }
 
@@ -166,12 +168,12 @@ mod tests {
     fn relative_time_expresses_duration_not_speed() {
         assert_eq!(
             relative_read_time(1.57, 1., false),
-            "1.57× as long as fastest"
+            "Time vs fastest: 1.57×"
         );
         assert_eq!(
             relative_read_time(1.57, 1., true),
-            "1.57×\nas long as fastest"
+            "1.57×"
         );
-        assert_eq!(relative_read_time(1., 1., true), "Fastest measured read");
+        assert_eq!(relative_read_time(1., 1., true), "Fastest");
     }
 }

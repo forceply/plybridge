@@ -3,6 +3,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
+from collections import Counter
 from pathlib import Path
 import shutil
 import signal
@@ -126,6 +128,26 @@ def assert_focus_visible(name, min_height):
     raise AssertionError(f"Focused control not fully visible: {name}, rect={last}, viewport={width}×{height}")
 
 
+def assert_button_visible(name, min_height):
+    width, height = window_size()
+    def visible():
+        data, accessible = at.tree(app)
+        for item, node in zip(data, accessible):
+            if item["role"] != "push button" or item["name"] != name:
+                continue
+            component = node.get_component_iface()
+            if component is None:
+                continue
+            r = component.get_extents(at.Atspi.CoordType.WINDOW)
+            rect = {"name": name, "role": "push button", "x": r.x, "y": r.y,
+                    "width": r.width, "height": r.height}
+            if in_viewport(rect, width, height, min_height):
+                return rect
+        return None
+    measured = wait(visible, f"Primary action {name} not visible", 5)
+    checks.setdefault("query_receipt_action_geometry", []).append({**measured, "window": [width, height]})
+
+
 def assert_preview_focus(ordinal=None, scale=100):
     # GPUI intentionally exposes the selected row as the accessibility
     # active descendant while the underlying table FocusHandle stays focused.
@@ -165,25 +187,42 @@ def assert_preview_focus(ordinal=None, scale=100):
             focused_name = table["name"]
             row_rect = None
         else:
-            prefix = f"{ordinal}, Synthetic White {ordinal:02}, Synthetic Black {ordinal:02}, "
-            if len(selected) != 1 or not selected[0][0]["name"].startswith(prefix):
+            if len(selected) != 1:
                 return None
             row, row_node = selected[0]
+            # Both adaptive table representations must preserve exact names
+            # and the separately visible result (not just an offscreen AX label).
+            if (not row["name"].startswith(f"{ordinal}, ")
+                or f"Synthetic White {ordinal:02}" not in row["name"]
+                or f"Synthetic Black {ordinal:02}" not in row["name"]):
+                return None
             # The actual selected row can be the focused AX active descendant
             # even though it is not a separate keyboard focus stop.
             if not row["focused"]:
                 return None
             focused_name = row["name"]
             row_rect = rect(row, row_node)
-            # The grid alone may scroll horizontally; the whole selected row
-            # must remain vertically visible, with a nonempty horizontal
-            # intersection. Do not require offscreen full-width columns.
             if (not row_rect or row_rect["height"] < int(scale * .38) - 4
                 or row_rect["y"] < table_rect["y"] - 2
                 or row_rect["y"] + row_rect["height"] > table_rect["y"] + table_rect["height"] + 2
-                or row_rect["x"] + row_rect["width"] <= table_rect["x"]
-                or row_rect["x"] >= table_rect["x"] + table_rect["width"]):
+                or row_rect["x"] < table_rect["x"] - 2
+                or row_rect["x"] + row_rect["width"] > table_rect["x"] + table_rect["width"] + 2):
                 return None
+            score = ("White wins, 1–0", "Black wins, 0–1", "Draw, ½–½")[(ordinal-1) % 3]
+            result_rects = []
+            for item, node in zip(data, accessible):
+                if item["role"] != "table cell" or item["name"] != score or not under_preview(node):
+                    continue
+                cell = rect(item, node)
+                if (in_viewport(cell, width, height, 16)
+                    and cell["x"] >= table_rect["x"] - 2
+                    and cell["x"] + cell["width"] <= table_rect["x"] + table_rect["width"] + 2
+                    and cell["y"] >= row_rect["y"] - 2
+                    and cell["y"] + cell["height"] <= row_rect["y"] + row_rect["height"] + 2):
+                    result_rects.append(cell)
+            if len(result_rects) != 1:
+                return None
+            row_rect["visible_result"] = result_rects[0]
         return {"ordinal": ordinal, "scale": scale, "window": [width, height],
                 "focused_accessible": focused_name, "table": table_rect, "row": row_rect}
     evidence = wait(observed, f"Preview focus/selected row geometry failed for row {ordinal} at {scale}%", 5)
@@ -274,8 +313,8 @@ def assert_table_measurements_separate(expected_count):
             name = item["name"] or item["text"] or ""
             if item["role"] != "label":
                 continue
-            read = name.startswith("Verified:") and "games/s" in name
-            rank = "Fastest measured read" in name or "as long as fastest" in name
+            read = "games/s" in name and re.match(r"^[0-9]", name) is not None
+            rank = re.fullmatch(r"(?:Time vs fastest: )?(?:Fastest|[0-9]+\.[0-9]{2}×)", name) is not None
             if not read and not rank:
                 continue
             component = node.get_component_iface()
@@ -834,6 +873,15 @@ try:
         for percent in (175, 150, 125, 100):
             press("Smaller text")
             wait(lambda: has(f"Text size {percent}%"), f"Preview text size {percent}% did not restore")
+        xdo("windowsize", main_window, 1720, 920)
+        wait(lambda: window_size() == (1720, 920), "Wide preview window not settled")
+        navigate("Source game preview")
+        key("Down")
+        wait(lambda: has("Synthetic White 01 — Synthetic Black 01"), "Wide selected preview not restored")
+        assert_preview_focus(1)
+        assert any(n["role"] == "column header" and n["name"] == "Event" for n in nodes()), "Wide preview lost event column"
+        screenshot("desktop-preview-selected-wide.png")
+        key("Escape")
         xdo("windowsize", main_window, 1160, 820)
         wait(lambda: window_size() == (1160, 820), "Preview default window not restored")
         checks["selected_preview_full_text"] = True
@@ -875,6 +923,8 @@ try:
         wait(lambda: has("Query benchmark complete: 6 of 6 workloads verified"), "Representative query benchmark failed", 45)
         wait(lambda: has("Representative query benchmark"), "Query-only results panel missing")
         assert has("Count / stats:") and has("First page:") and has("Games:")
+        assert has("Back to conversion") and not has("Choose destination…") and not has("Start conversion"), "Inactive conversion inspector leaked into query report"
+        assert_button_visible("Save query benchmark receipt…", 44)
         assert not has("Previous conversion") and not has("Verified conversion:"), "Prior conversion crowded current query result"
         press("Show technical details")
         wait(lambda: has("Previous conversion") and has("Verified conversion:"), "Previous receipt missing from disclosure")
@@ -910,6 +960,35 @@ try:
         press("Convert")
         wait(lambda: selected_format("Convert") and has("Query benchmark complete: 6 of 6 workloads verified"), "Convert benchmark was not restored")
         assert has("Earlier conversion receipt exported.") and has("Save query benchmark receipt…")
+        # Back retains the completed route and the exact current query receipt,
+        # and reopening does not rerun the benchmark or change its feedback.
+        press("Back to conversion")
+        wait(lambda: has("View query results") and has("Start conversion") and has("converted.scid4"), "Conversion state not restored")
+        assert not has("Save query benchmark receipt…") and not has("Query benchmark complete:")
+        wait(lambda: "View query results" in focused(), "Return-to-results focus not restored")
+        press("View query results")
+        wait(lambda: has("Save query benchmark receipt…") and has("Earlier conversion receipt exported."), "Saved query result lost after reopening")
+        assert not has("Start conversion")
+        assert_button_visible("Save query benchmark receipt…", 44)
+        checks["query_view_route_roundtrip"] = True
+        # At 200% the current Save remains reachable by keyboard and fully in
+        # view, with no inactive destination panel or horizontal-page scroll.
+        xdo("windowsize", main_window, 760, 820)
+        wait(lambda: window_size() == (760, 820), "Query result narrow window not restored")
+        for percent in (125, 150, 175, 200):
+            press("Larger text")
+            wait(lambda: has(f"Text size {percent}%"), "Query result scale not applied")
+        assert_button_visible("Save query benchmark receipt…", 88)
+        navigate("Save query benchmark receipt…")
+        assert_focus_visible("Save query benchmark receipt…", 88)
+        screenshot("desktop-query-benchmark-narrow-200.png")
+        for percent in (175, 150, 125, 100):
+            press("Smaller text")
+            wait(lambda: has(f"Text size {percent}%"), "Query result scale not restored")
+        xdo("windowsize", main_window, 1160, 820)
+        wait(lambda: window_size() == (1160, 820), "Query result default width not restored")
+        press("Back to conversion")
+        wait(lambda: has("View query results") and has("More drivers…"), "Convert tools not restored")
         checks["benchmark_mode_isolation"] = True
         # Actual bundled standalone MIT helper, selected from the app's
         # trusted test installation beside the desktop executable.
@@ -1189,16 +1268,16 @@ try:
         assert_comparison_pinned_action(200, "Start format benchmark")
         screenshot("desktop-format-suite-start-focus.png")
         key("Return")
-        wait(lambda: has("Format comparison complete"), "Native format comparison did not finish", 90)
+        wait(lambda: has("Format comparison results") and has("Same corpus: 2 games"), "Native format comparison did not finish", 90)
         wait(lambda: has("Same corpus: 2 games") and has("PGN — Verified") and has("PlyByte — Verified"), "Same-corpus verified comparison evidence missing")
         assert has("Source unchanged.") and has("Temporary benchmark files removed.")
-        assert has("Format comparison summary")
+        assert not any(n["role"] == "label" and n["name"] == "Format comparison summary" for n in nodes()), "Redundant second result heading"
         assert not has("Scale and resources") and not has("Start format benchmark"), "Setup leaked into completed results workspace"
         assert has("Change settings") and has("Run again"), "No direct results-to-setup or rerun action"
-        assert_unique_format_labels(("Format comparison results", "Format comparison summary",
+        assert_unique_format_labels(("Format comparison results",
                                      "PGN — Verified", "PlyByte — Verified"))
-        assert has("Storage:") and has("Full read — Verified") and has("Queries — independently timed; not ranked")
-        assert has("Fastest measured read"), "No admitted comparable read timing"
+        assert has("Storage:") and has("Full read:") and has("Queries — independently timed; not ranked")
+        assert has("Time vs fastest: Fastest"), "No admitted comparable read timing"
         assert not has("Builder:"), "Technical evidence should not obscure comparison summary"
         assert hashlib.sha256(suite_source.read_bytes()).hexdigest() == suite_hash
         assert not list(suite_scratch.iterdir()), "Native format suite left temporary files"
@@ -1207,7 +1286,7 @@ try:
         screenshot("desktop-format-suite-results.png")
         key("Return")
         wait(lambda: has("Builder:") and has("Opening explorer (first mainline occurrence)"), "Detailed query and driver evidence missing")
-        assert_unique_format_labels(("Format comparison results", "Format comparison summary",
+        assert_unique_format_labels(("Format comparison results",
                                      "PGN — Verified", "PlyByte — Verified",
                                      "PGN evidence — Verified", "PlyByte evidence — Verified"))
         assert has("Count / statistics:") and has("first page:")
@@ -1226,10 +1305,11 @@ try:
         assert len(saved["lanes"]) == 2 and all(lane["status"] == "valid" for lane in saved["lanes"])
         reads = [lane["read_median_seconds"] for lane in saved["lanes"]]
         assert all(t is not None and t > 0 for t in reads)
-        ranking_labels = [n["name"] for n in nodes() if "Fastest measured read" in (n["name"] or "") or "as long as fastest" in (n["name"] or "")]
-        expected_fastest = sum(abs(t - min(reads)) <= 2.220446049250313e-16 for t in reads)
-        assert sum("Fastest measured read" in label for label in ranking_labels) == expected_fastest
-        assert len(ranking_labels) == len(reads)
+        ranking_labels = [n["name"] for n in nodes()
+                          if re.fullmatch(r"Time vs fastest: (?:Fastest|[0-9]+\.[0-9]{2}×)", n["name"] or "")]
+        expected_ranks = ["Time vs fastest: Fastest" if abs(t-min(reads)) <= 2.220446049250313e-16
+                          else f"Time vs fastest: {t/min(reads):.2f}×" for t in reads]
+        assert Counter(ranking_labels) == Counter(expected_ranks), "Displayed duration ratios do not match exact receipt"
         checks["format_suite_verified"] = True
         checks["format_suite_receipt"] = True
         focus_geometry_minheight = None

@@ -9,3 +9,8 @@
 - [ ] Strict OpenSpec, fmt, Clippy, tests and exact cross-platform native qualification; user design acceptance before release. No board/edit/engine or release work in this change.
 
 - [ ] Finish current benchmark receipt action and atomic no-clobber shared native/CLI export; run exact read/query/independent export/write report parity, existing-file/source refusal, actual keyboard save/focus/current-result visual checks (source follow-up prepared; qualification pending).
+
+- [ ] Validate responsive compact player rows with independent visible result and exact selected event/plies, wide six-column view; verify keyboard selection/copy at 100/200% with actual geometry.
+- [ ] Validate query-result page current receipt action, prior output reports, return/reopen and focus across 100/200% and mode switches; retain conversion route and source warnings. Qualify compact comparison elapsed-duration ratios against exact receipt, explicit scoped/invalid states and nonoverlapping timing readout.
+
+  - Capture populated compact preview at 1160×820/100% and 760×820/200%, verify full selected result inside table bounds, and wide six-column at 1720×920/100%. Capture query result before and after receipt save, 760×820/200% and return/reopen; verify prior output notices and no-clobber unchanged. Capture exact 1380×920 five-format results/query overview and compare rank values to receipt. Review actual screenshots critically before user acceptance.

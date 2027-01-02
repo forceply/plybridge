@@ -60,11 +60,42 @@ fn benchmark_tone(status: core::BenchmarkStatus) -> BadgeTone {
 
 #[derive(Default)]
 struct Games(Vec<core::Preview>, u32, u32);
+
 impl Games {
+    // Width is measured in logical pixels, not the physical viewport: a
+    // low-vision user at 200% needs the same compact layout as a narrow window.
+    fn compact(&self) -> bool {
+        self.2 < 880
+    }
+
+    fn headers(&self) -> &'static [&'static str] {
+        if self.compact() {
+            &["No.", "Players", "Result"]
+        } else {
+            &["No.", "White", "Black", "Event", "Result", "Plies"]
+        }
+    }
+
+    fn score_column(&self) -> usize {
+        if self.compact() { 2 } else { 4 }
+    }
+
     fn cell(&self, row: usize, col: usize) -> String {
         let Some(r) = self.0.get(row) else {
             return String::new();
         };
+        if self.compact() {
+            return match col {
+                0 => r.ordinal.to_string(),
+                1 => format!(
+                    "White: {}\nBlack: {}",
+                    r.white.as_deref().unwrap_or("?"),
+                    r.black.as_deref().unwrap_or("?")
+                ),
+                2 => preview_result::score_text(&r.result).0.into(),
+                _ => String::new(),
+            };
+        }
         match col {
             0 => r.ordinal.to_string(),
             1 => r.white.clone().unwrap_or_else(|| "?".into()),
@@ -75,23 +106,28 @@ impl Games {
             _ => String::new(),
         }
     }
+    fn width_fraction(&self, column: usize) -> f32 {
+        if self.compact() {
+            [0.13, 0.62, 0.25][column]
+        } else {
+            [0.07, 0.285, 0.285, 0.19, 0.115, 0.055][column]
+        }
+    }
 }
 impl TableDelegate for Games {
     fn columns_count(&self, _: &App) -> usize {
-        6
+        self.headers().len()
     }
     fn rows_count(&self, _: &App) -> usize {
         self.0.len()
     }
     fn column(&self, column: usize, _: &App) -> Column {
-        let name = ["Game", "White", "Black", "Event", "Result", "Plies"][column];
-        // Distribute the real workspace width, preserving a minimum
-        // readable six-column table. Only the table itself scrolls if the
-        // enlarged content cannot fit; the route controls never do.
-        let width = self.2.max(640) as f32;
-        let fraction = [0.085, 0.21, 0.21, 0.26, 0.145, 0.09][column];
+        let name = self.headers()[column];
+        // Reserve space for the native scrollbar and the frame, rather than
+        // forcing a minimum grid width that hides the result at 200%.
+        let width = self.2 as f32;
         Column::new(name, name).width(px(
-            (width * fraction).round() * self.1.max(100) as f32 / 100.
+            (width * self.width_fraction(column)).floor() * self.1.max(100) as f32 / 100.
         ))
     }
     fn render_th(
@@ -100,14 +136,11 @@ impl TableDelegate for Games {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        // The toolkit dark-theme default table header is #525252 on #141414.
-        // Use the normal high-contrast foreground in both themes. DataTable
-        // itself supplies the accessible ColumnHeader role and name.
         div()
             .w_full()
             .font_semibold()
             .text_color(cx.theme().foreground)
-            .child(["Game", "White", "Black", "Event", "Result", "Plies"][column])
+            .child(self.headers()[column])
     }
     fn render_td(
         &mut self,
@@ -116,16 +149,30 @@ impl TableDelegate for Games {
         _: &mut Window,
         _: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        // Visual clipping must never run into the adjacent score column.
-        // The delegate's separate accessibility label retains the entire value.
-        div()
-            .w_full()
-            .min_w_0()
-            .truncate()
-            .child(self.cell(row, column))
+        let cell = div().w_full().min_w_0();
+        if self.compact() && column == 1 && let Some(record) = self.0.get(row) {
+            // Two wrapped, explicitly labelled names, without a clipped
+            // event column. Extremely long values still have exact AX and
+            // selected-record detail; the result is a separate visible cell.
+            cell.v_flex()
+                .gap_1()
+                .overflow_hidden()
+                .child(div().whitespace_normal().child(format!(
+                    "White: {}",
+                    record.white.as_deref().unwrap_or("?")
+                )))
+                .child(div().whitespace_normal().child(format!(
+                    "Black: {}",
+                    record.black.as_deref().unwrap_or("?")
+                )))
+        } else if self.compact() {
+            cell.whitespace_normal().child(self.cell(row, column))
+        } else {
+            cell.truncate().child(self.cell(row, column))
+        }
     }
     fn cell_label(&self, row: usize, column: usize, _: &App) -> Option<SharedString> {
-        if column == 4 {
+        if column == self.score_column() {
             return self
                 .0
                 .get(row)
@@ -168,6 +215,10 @@ struct Workspace {
     benchmark_report: Option<core::BenchmarkReport>,
     query_benchmark_report: Option<core::QueryBenchmarkReport>,
     latest_benchmark: bool,
+    query_result_dismissed: bool,
+    query_previous_status: Option<String>,
+    query_saved_feedback: Option<String>,
+    query_return_focus: FocusHandle,
     benchmark_status: Option<String>,
     action_feedback: Option<String>,
     benchmark_receipt_focus: FocusHandle,
@@ -223,6 +274,10 @@ impl Workspace {
             benchmark_report: None,
             query_benchmark_report: None,
             latest_benchmark: false,
+            query_result_dismissed: false,
+            query_previous_status: None,
+            query_saved_feedback: None,
+            query_return_focus: cx.focus_handle(),
             benchmark_status: None,
             action_feedback: None,
             benchmark_receipt_focus: cx.focus_handle(),
@@ -315,6 +370,9 @@ impl Workspace {
         self.benchmark_report = None;
         self.query_benchmark_report = None;
         self.latest_benchmark = false;
+        self.query_result_dismissed = false;
+        self.query_previous_status = None;
+        self.query_saved_feedback = None;
         self.benchmark_status = None;
         self.action_feedback = None;
         self.policy = core::Policy::Strict;
@@ -386,6 +444,9 @@ impl Workspace {
         self.benchmark_report = None;
         self.query_benchmark_report = None;
         self.latest_benchmark = false;
+        self.query_result_dismissed = false;
+        self.query_previous_status = None;
+        self.query_saved_feedback = None;
         self.benchmark_status = None;
         self.action_feedback = None;
         let cbtool = self.cbtool.clone();
@@ -490,6 +551,9 @@ impl Workspace {
         self.benchmark_report = None;
         self.query_benchmark_report = None;
         self.latest_benchmark = false;
+        self.query_result_dismissed = false;
+        self.query_previous_status = None;
+        self.query_saved_feedback = None;
         self.benchmark_status = None;
         self.action_feedback = None;
         self.status = "Starting explicit strict Brett writer…".into();
@@ -542,6 +606,9 @@ impl Workspace {
         self.query_benchmark_report = None;
         self.latest_benchmark = true;
         self.action_feedback = None;
+        self.query_result_dismissed = false;
+        self.query_previous_status = None;
+        self.query_saved_feedback = None;
         self.status = if writer.is_some() {
             "Comparing verified fresh SI4 writes…"
         } else if reference.is_some() {
@@ -594,6 +661,9 @@ impl Workspace {
         self.query_benchmark_report = None;
         self.latest_benchmark = true;
         self.action_feedback = None;
+        self.query_previous_status = Some(self.status.clone());
+        self.query_result_dismissed = false;
+        self.query_saved_feedback = None;
         self.status = "Verifying representative database queries…".into();
         self.benchmark_status = Some(self.status.clone());
         let cancel = core::Cancel::default();
@@ -762,6 +832,8 @@ impl Workspace {
                                     report.cases.len()
                                 );
                                 this.query_benchmark_report = Some(report);
+                                this.focus_reveal.scroll.set_offset(point(px(0.), px(0.)));
+                                this.benchmark_receipt_focus.focus(window, cx);
                             }
                             Finished::QueryBenchmark(Err(e)) => {
                                 this.status = if e.cancelled {
@@ -1287,8 +1359,8 @@ impl Render for Workspace {
             content_width * 0.62
         } else {
             content_width
-        } - 24.)
-            .max(640.)
+        } - 32.)
+            .max(0.)
             .round() as u32;
         if self.table.read(cx).delegate().2 != base_table_width {
             self.table.update(cx, |table, cx| {
@@ -1428,11 +1500,13 @@ impl Render for Workspace {
         }
         // A benchmark remains the current operation even if cancelled,
         // failed to start, or reports zero admitted lanes.
-        let newer_benchmark = self.latest_benchmark;
+        let query_open = self.query_benchmark_report.is_some() && !self.query_result_dismissed;
+        let query_closed = self.query_benchmark_report.is_some() && self.query_result_dismissed;
+        let newer_benchmark = self.latest_benchmark && !query_closed;
         let has_result = self.receipt.is_some()
             || self.brett_receipt.is_some()
             || self.benchmark_report.is_some()
-            || self.query_benchmark_report.is_some()
+            || query_open
             || newer_benchmark;
         let mut details = div().v_flex().gap_2();
         let mut has_prior_notices = false;
@@ -1633,8 +1707,7 @@ impl Render for Workspace {
                 details = details.child(lane_card);
             }
         }
-        if let Some(r) = &self.query_benchmark_report {
-            details = details.child(Label::new("Representative query benchmark").font_semibold());
+        if query_open && let Some(r) = &self.query_benchmark_report {
             details = details.child(Label::new(format!(
                 "Preparation: {} · streamed oracle {:.2} s",
                 r.preparation_seconds
@@ -1740,52 +1813,62 @@ impl Render for Workspace {
             }
             details = details.child(queries);
         }
-        if !busy && (self.benchmark_report.is_some() || self.query_benchmark_report.is_some()) {
-            let query = self.query_benchmark_report.is_some();
-            details = details.child(
-                reveal.wrap(
-                    Button::new("benchmark-receipt")
-                        .label(if query {
-                            "Save query benchmark receipt…"
-                        } else {
-                            "Save benchmark receipt…"
-                        })
-                        .icon(IconName::FileText)
-                        .h(control_height)
-                        .track_focus(&self.benchmark_receipt_focus)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let path = rfd::FileDialog::new()
-                                .set_title("PlyBridge — Save benchmark receipt")
-                                .set_parent(window)
-                                .add_filter("JSON receipt", &["json"])
-                                .set_file_name(if query {
-                                    "query-benchmark.json"
-                                } else {
-                                    "benchmark.json"
-                                })
-                                .save_file();
-                            this.benchmark_receipt_focus.focus(window, cx);
-                            if let Some(path) = path {
-                                let saved = if query {
-                                    this.query_benchmark_report
-                                        .as_ref()
-                                        .map(|r| core::export_query_benchmark_receipt(&path, r))
-                                } else {
-                                    this.benchmark_report
-                                        .as_ref()
-                                        .map(|r| core::export_benchmark_receipt(&path, r))
-                                };
-                                if let Some(saved) = saved {
-                                    this.action_feedback = Some(match saved {
-                                        Ok(()) => "Benchmark receipt saved.".into(),
-                                        Err(e) => format!("Receipt export failed: {e}"),
-                                    });
-                                    cx.notify();
-                                }
+        let mut query_save_action = None;
+        if !busy && (self.benchmark_report.is_some() || query_open) {
+            let query = query_open;
+            let save_button = Button::new("benchmark-receipt");
+            let save_button = if query {
+                save_button.primary()
+            } else {
+                save_button
+            };
+            let save_action = reveal.wrap(
+                save_button
+                    .label(if query {
+                        "Save query benchmark receipt…"
+                    } else {
+                        "Save benchmark receipt…"
+                    })
+                    .icon(IconName::FileText)
+                    .h(control_height)
+                    .track_focus(&self.benchmark_receipt_focus)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let path = rfd::FileDialog::new()
+                            .set_title("PlyBridge — Save benchmark receipt")
+                            .set_parent(window)
+                            .add_filter("JSON receipt", &["json"])
+                            .set_file_name(if query {
+                                "query-benchmark.json"
+                            } else {
+                                "benchmark.json"
+                            })
+                            .save_file();
+                        this.benchmark_receipt_focus.focus(window, cx);
+                        if let Some(path) = path {
+                            let saved = if query {
+                                this.query_benchmark_report
+                                    .as_ref()
+                                    .map(|r| core::export_query_benchmark_receipt(&path, r))
+                            } else {
+                                this.benchmark_report
+                                    .as_ref()
+                                    .map(|r| core::export_benchmark_receipt(&path, r))
+                            };
+                            if let Some(saved) = saved {
+                                this.action_feedback = Some(match saved {
+                                    Ok(()) => "Benchmark receipt saved.".into(),
+                                    Err(e) => format!("Receipt export failed: {e}"),
+                                });
+                                cx.notify();
                             }
-                        })),
-                ),
+                        }
+                    })),
             );
+            if query {
+                query_save_action = Some(save_action);
+            } else {
+                details = details.child(save_action);
+            }
         }
         if let Some(message) = &self.action_feedback {
             details = details.child(
@@ -2074,8 +2157,9 @@ impl Render for Workspace {
                 );
             }
         }
+        let mut receipt_actions = div().h_flex().flex_wrap().items_center().gap_2();
         if self.brett_receipt.is_some() && !busy {
-            actions = actions.child(
+            receipt_actions = receipt_actions.child(
                 reveal.wrap(
                     Button::new("brett-receipt")
                         .label(if newer_benchmark {
@@ -2096,11 +2180,11 @@ impl Render for Workspace {
                                 && let Some(receipt) = &this.brett_receipt
                             {
                                 let message = match core::export_brett_receipt(&path, receipt) {
-                                    Ok(()) if this.latest_benchmark => {
+                                    Ok(()) if this.latest_benchmark && !this.query_result_dismissed => {
                                         "Earlier Brett receipt exported.".into()
                                     }
                                     Ok(()) => "Brett receipt exported.".into(),
-                                    Err(e) if this.latest_benchmark => {
+                                    Err(e) if this.latest_benchmark && !this.query_result_dismissed => {
                                         format!("Earlier Brett receipt export failed: {e}")
                                     }
                                     Err(e) => format!("Receipt export failed: {e}"),
@@ -2113,7 +2197,7 @@ impl Render for Workspace {
             );
         }
         if self.receipt.is_some() && !busy {
-            actions = actions.child(
+            receipt_actions = receipt_actions.child(
                 reveal.wrap(
                     Button::new("receipt")
                         .label(if newer_benchmark {
@@ -2134,11 +2218,11 @@ impl Render for Workspace {
                                 && let Some(receipt) = &this.receipt
                             {
                                 let message = match core::export_receipt(&path, receipt) {
-                                    Ok(()) if this.latest_benchmark => {
+                                    Ok(()) if this.latest_benchmark && !this.query_result_dismissed => {
                                         "Earlier conversion receipt exported.".into()
                                     }
                                     Ok(()) => "Receipt exported.".into(),
-                                    Err(e) if this.latest_benchmark => {
+                                    Err(e) if this.latest_benchmark && !this.query_result_dismissed => {
                                         format!("Earlier conversion receipt export failed: {e}")
                                     }
                                     Err(e) => format!("Receipt export failed: {e}"),
@@ -2151,6 +2235,109 @@ impl Render for Workspace {
             );
         }
         let border = cx.theme().border;
+        let technical_button = reveal.wrap(
+            Button::new("technical-details")
+                .label(if self.show_details {
+                    "Hide technical details"
+                } else {
+                    "Show technical details"
+                })
+                .h(control_height)
+                .aria_expanded(self.show_details)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_details = !this.show_details;
+                    cx.notify();
+                })),
+        );
+        if query_open {
+            let mut header = div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    Label::new("Representative query benchmark")
+                        .id("query-result-heading")
+                        .text_xl()
+                        .font_semibold(),
+                );
+            if let Some(save_action) = query_save_action {
+                header = header.child(save_action);
+            }
+            let mut body = div()
+                .id("query-result-workspace")
+                .v_flex()
+                .gap_3()
+                .w_full()
+                .min_w_0()
+                .child(
+                    reveal.wrap(
+                        Button::new("query-result-back")
+                            .label("Back to conversion")
+                            .h(control_height)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.query_result_dismissed = true;
+                                this.query_saved_feedback = this.action_feedback.take();
+                                if let Some(previous_status) = &this.query_previous_status {
+                                    this.status = previous_status.clone();
+                                }
+                                this.focus_reveal.scroll.set_offset(point(px(0.), px(0.)));
+                                this.query_return_focus.focus(window, cx);
+                                cx.notify();
+                            })),
+                    ),
+                )
+                .child(header)
+                .child(Label::new(format!("{source_label} · {source_info}")).id("query-result-source"))
+                .child(
+                    LiveRegion::new(
+                        "conversion-status",
+                        self.benchmark_status.as_ref().unwrap_or(&self.status).clone(),
+                    )
+                    .font_semibold(),
+                );
+            for (index, warning) in info.warnings.iter().enumerate() {
+                body = body.child(Label::new(warning.clone()).id(("query-source-warning", index)));
+            }
+            body = body.child(details);
+            if self.receipt.is_some() || self.brett_receipt.is_some() {
+                body = body.child(
+                    div()
+                        .id("query-earlier-outputs")
+                        .v_flex()
+                        .gap_2()
+                        .border_t_1()
+                        .border_color(border)
+                        .pt_3()
+                        .child(Label::new("Earlier outputs").font_semibold())
+                        .child(receipt_actions),
+                );
+            }
+            body = body.child(technical_button);
+            if self.show_details {
+                body = body.child(technical);
+            }
+            return root.child(body).into_any_element();
+        }
+        if query_closed {
+            actions = actions.child(
+                reveal.wrap(
+                    Button::new("query-result-return")
+                        .label("View query results")
+                        .h(control_height)
+                        .track_focus(&self.query_return_focus)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.query_result_dismissed = false;
+                            this.query_previous_status = Some(this.status.clone());
+                            this.action_feedback = this.query_saved_feedback.take();
+                            this.focus_reveal.scroll.set_offset(point(px(0.), px(0.)));
+                            this.benchmark_receipt_focus.focus(window, cx);
+                            cx.notify();
+                        })),
+                ),
+            );
+        }
         // Source identity is the main document header, not another form card.
         let mut source_card = div()
             .id("source-document")
@@ -2484,23 +2671,12 @@ impl Render for Workspace {
                             .id("convert-tools-title")
                             .font_semibold(),
                     )
-                    .child(actions),
+                    .child(actions)
+                    .when(self.receipt.is_some() || self.brett_receipt.is_some(), |this| {
+                        this.child(receipt_actions)
+                    }),
             );
         }
-        let technical_button = reveal.wrap(
-            Button::new("technical-details")
-                .label(if self.show_details {
-                    "Hide technical details"
-                } else {
-                    "Show technical details"
-                })
-                .h(control_height)
-                .aria_expanded(self.show_details)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_details = !this.show_details;
-                    cx.notify();
-                })),
-        );
         inspector = inspector.child(technical_button);
         if self.show_details {
             inspector = inspector.child(technical);
@@ -2604,7 +2780,7 @@ impl Render for Workspace {
                         .gap_1()
                         .w_full()
                         .min_w_0()
-                        .max_h(px(112. * scale))
+                        .max_h(px(144. * scale))
                         // Malformed or unusually long metadata cannot push
                         // the table/actions arbitrarily far down. The exact
                         // text remains in the scrollable panel and AX cells.
@@ -2623,17 +2799,31 @@ impl Render for Workspace {
                             Label::new(record.event.as_deref().unwrap_or("?").to_string())
                                 .id("preview-selected-event")
                                 .whitespace_normal(),
+                        )
+                        .child(
+                            Label::new(format!(
+                                "{} · {} plies",
+                                preview_result::score_text(&record.result).1,
+                                record.plies
+                            ))
+                            .id("preview-selected-result")
+                            .whitespace_normal(),
                         ),
                 );
             }
             // Occupy the useful work area with actual rows, not a huge empty
             // table. The preview's independent native scroll keeps the outer
             // route controls accessible; long names retain full AX labels.
-            let row_height = 38. * scale;
-            let available =
-                (window.viewport_size().height.as_f32() - 220. * scale).max(3. * row_height);
-            let wanted = (46. * scale + shown as f32 * row_height).min(available);
-            let height = px(wanted.max(46. * scale + row_height));
+            let row_height = (if self.table.read(cx).delegate().compact() {
+                if base_table_width >= 500 { 88. } else { 108. }
+            } else {
+                40.
+            }) * scale;
+            let header_height = 46. * scale;
+            let available = (window.viewport_size().height.as_f32() - 220. * scale)
+                .max(header_height + 2. * row_height);
+            let wanted = (header_height + shown as f32 * row_height).min(available);
+            let height = px(wanted.max(header_height + row_height));
             preview = preview.child(
                 div()
                     .id("preview-table-frame")
@@ -2647,6 +2837,7 @@ impl Render for Workspace {
                         reveal.wrap(
                             DataTable::new(&self.table)
                                 .with_size(gpui_kit::component::Size::Size(px(row_height)))
+                                .header_row_height(px(header_height))
                                 .accessibility_label("Source game preview")
                                 .stripe(true),
                         ),
@@ -2702,6 +2893,44 @@ fn main() {
             })
             .expect("open window");
         });
+}
+
+#[cfg(test)]
+mod preview_layout_tests {
+    use super::{Games, core};
+
+    #[test]
+    fn logical_width_keeps_a_separate_result_and_both_names() {
+        let preview = core::Preview {
+            ordinal: 1,
+            white: Some("Long White Name".into()),
+            black: Some("Long Black Name".into()),
+            event: Some("Full event".into()),
+            result: "Value(Draw)".into(),
+            plies: 42,
+        };
+        for (width, scale) in [(304, 200), (660, 100), (1007, 100)] {
+            let games = Games(vec![preview.clone()], scale, width);
+            let sum: f32 = (0..games.headers().len())
+                .map(|i| games.width_fraction(i))
+                .sum();
+            assert!((sum - 1.0).abs() < 0.0001);
+            assert_eq!(games.headers()[games.score_column()], "Result");
+            assert_eq!(games.cell(0, games.score_column()), "½–½");
+            if games.compact() {
+                assert_eq!(games.headers(), ["No.", "Players", "Result"]);
+                assert_eq!(
+                    games.cell(0, 1),
+                    "White: Long White Name\nBlack: Long Black Name"
+                );
+            } else {
+                assert_eq!(games.cell(0, 1), "Long White Name");
+                assert_eq!(games.cell(0, 2), "Long Black Name");
+                assert_eq!(games.cell(0, 3), "Full event");
+                assert_eq!(games.cell(0, 5), "42");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
